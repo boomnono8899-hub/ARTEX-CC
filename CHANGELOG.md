@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-03
+
 ### Security
 - The recording proxy now verifies the upstream certificate of every Anthropic host (#364), against the system roots and the host name, and never sends a request to one over a connection whose certificate failed. It skipped upstream checks for every host so it could record targets with self-signed certificates, so once Claude Code's traffic went through it, anyone answering for `api.anthropic.com` on the engagement network, through the target's VPN or DNS or by ARP spoofing, could have received its API key or OAuth token. Such a request now gets a `502` from the proxy and a failed `artex.model_request` record. A WebSocket to an Anthropic host is refused the same way, since the proxy cannot verify its upstream. Target traffic is unchanged.
 - `capture_command_output` now bounds the output it keeps. It held a command's whole output in memory and saved all of it as evidence, so a command that wrote without end could exhaust the server's memory and fill the data volume within its 30 seconds. The command is now killed with its process group once its output passes 10 MiB; the first 10 MiB are saved, the evidence header says the output was truncated, and the result carries `truncated: true`.
@@ -574,7 +576,8 @@ Coming from v0.7.1 or earlier, three changes from v0.7.2 still catch Docker user
 - Dockerfile for container deployments
 - GitHub Actions CI with PostgreSQL service container
 
-[Unreleased]: https://github.com/SREsAreHumanToo/ARTEX-CC/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/SREsAreHumanToo/ARTEX-CC/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/SREsAreHumanToo/ARTEX-CC/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/SREsAreHumanToo/ARTEX-CC/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/SREsAreHumanToo/ARTEX-CC/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/SREsAreHumanToo/ARTEX-CC/compare/v0.10.1...v0.11.0
