@@ -110,7 +110,10 @@ RUN chmod +x /app/artex-cc /app/docker-entrypoint.sh \
 # Where the startup banner and web-info say to connect; compose overrides
 # these when it publishes other host ports. ARTEX_EXEC_ACCOUNTS gives each
 # chat conversation's executor uid a passwd entry, which ssh needs.
-ENV ARTEX_PUBLIC_URL=http://localhost:9400 \
+# ARTEX_CONTAINER=1 tells web-info it runs in this image, so it shows the
+# egress line; web-info and the serve banner show the compose hint.
+ENV ARTEX_CONTAINER=1 \
+    ARTEX_PUBLIC_URL=http://localhost:9400 \
     ARTEX_PUBLIC_PROXY=localhost:8788 \
     ARTEX_EXEC_ACCOUNTS=1 \
     NMAP_PRIVILEGED=1

@@ -159,6 +159,7 @@ The Docker image also reads these on startup:
 | `ARTEX_GOAL` | Name of the engagement created on the first start of a fresh `data` volume; ignored after that. Optional: agents set the working goals with `set_goals`, and `update_engagement` renames it later | `Pentest engagement` |
 | `ARTEX_PROXY` | Recording proxy listen address | `0.0.0.0:8788` |
 | `ARTEX_PROXY_AUTH` | Proxy credentials for clients outside the container, generated into `/app/data/proxy-auth` when unset | generated |
+| `ARTEX_CONTAINER` | Marks the process as running in the ARTEX image, so `web-info` shows the egress line and the compose hint. The image sets it | `1` |
 | `ARTEX_PUBLIC_URL` | Web UI URL the startup banner and `web-info` show | `http://localhost:9400` |
 | `ARTEX_PUBLIC_PROXY` | Proxy address the startup banner and `web-info` show | `localhost:8788` |
 
