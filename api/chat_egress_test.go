@@ -52,7 +52,7 @@ func TestEgressRules(t *testing.T) {
 -A ARTEX-EXEC -j REJECT --reject-with icmp-port-unreachable
 COMMIT
 `
-	if got := egressRules(false, "ARTEX-EXEC", ns, nil, allow); got != want4 {
+	if got := egressRules(false, "ARTEX-EXEC", closedPorts{}, ns, nil, allow); got != want4 {
 		t.Errorf("IPv4 rules:\n%s\nwant:\n%s", got, want4)
 	}
 	want6 := `*filter
@@ -66,15 +66,15 @@ COMMIT
 -A ARTEX-EXEC -j REJECT --reject-with icmp6-port-unreachable
 COMMIT
 `
-	if got := egressRules(true, "ARTEX-EXEC", ns, nil, allow); got != want6 {
+	if got := egressRules(true, "ARTEX-EXEC", closedPorts{}, ns, nil, allow); got != want6 {
 		t.Errorf("IPv6 rules:\n%s\nwant:\n%s", got, want6)
 	}
 	for _, v6 := range []bool{false, true} {
-		if got := egressRules(v6, "ARTEX-EXEC", ns, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.80:8788"), netip.MustParseAddrPort("[2001:db8::80]:8788")}, allow); strings.Contains(got, "ACCEPT") {
+		if got := egressRules(v6, "ARTEX-EXEC", closedPorts{}, ns, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.80:8788"), netip.MustParseAddrPort("[2001:db8::80]:8788")}, allow); strings.Contains(got, "ACCEPT") {
 			t.Errorf("the chain accepts traffic, which would skip the rest of OUTPUT:\n%s", got)
 		}
 	}
-	if got := egressRules(false, "ARTEX-EXEC", nil, nil, nil); strings.Contains(got, " -d ") {
+	if got := egressRules(false, "ARTEX-EXEC", closedPorts{}, nil, nil, nil); strings.Contains(got, " -d ") {
 		t.Errorf("proxy mode without resolvers allows a destination:\n%s", got)
 	}
 }
@@ -90,11 +90,90 @@ func TestEgressRulesProxyBeyondLoopback(t *testing.T) {
 -A ARTEX-EXEC -j REJECT --reject-with icmp-port-unreachable
 COMMIT
 `
-	if got := egressRules(false, "ARTEX-EXEC", nil, proxies, nil); got != want4 {
+	if got := egressRules(false, "ARTEX-EXEC", closedPorts{}, nil, proxies, nil); got != want4 {
 		t.Errorf("IPv4 rules:\n%s\nwant:\n%s", got, want4)
 	}
-	if got := egressRules(true, "ARTEX-EXEC", nil, proxies, nil); !strings.Contains(got, "-A ARTEX-EXEC -d 2001:db8::80/128 -p tcp --dport 8788 -j RETURN\n") || strings.Contains(got, "192.0.2.80") {
+	if got := egressRules(true, "ARTEX-EXEC", closedPorts{}, nil, proxies, nil); !strings.Contains(got, "-A ARTEX-EXEC -d 2001:db8::80/128 -p tcp --dport 8788 -j RETURN\n") || strings.Contains(got, "192.0.2.80") {
 		t.Errorf("IPv6 rules:\n%s", got)
+	}
+}
+
+func TestEgressRulesClosedPorts(t *testing.T) {
+	closed := closedPorts{all: []uint16{5432}, base: []uint16{9400}, baseUID: 10001}
+	for _, tc := range []struct {
+		v6     bool
+		reject string
+	}{{false, "icmp-port-unreachable"}, {true, "icmp6-port-unreachable"}} {
+		want := `*filter
+:ARTEX-EXEC - [0:0]
+-A ARTEX-EXEC -p tcp --dport 5432 -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset
+-A ARTEX-EXEC -p tcp --dport 9400 -m owner --uid-owner 10001 -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset
+-A ARTEX-EXEC -o lo -j RETURN
+-A ARTEX-EXEC -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+-A ARTEX-EXEC -p tcp -j REJECT --reject-with tcp-reset
+-A ARTEX-EXEC -j REJECT --reject-with ` + tc.reject + `
+COMMIT
+`
+		if got := egressRules(tc.v6, "ARTEX-EXEC", closed, nil, nil, nil); got != want {
+			t.Errorf("v6 %v rules:\n%s\nwant:\n%s", tc.v6, got, want)
+		}
+	}
+}
+
+func TestExecFirewallKeepsClosedPorts(t *testing.T) {
+	ff := newFakeFirewall()
+	ff.CloseLocalPorts([]uint16{5432}, []uint16{9400}, false)
+	if err := ff.Install(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"iptables-restore", "ip6tables-restore"} {
+		if got := ff.restores(cmd); len(got) != 1 || !strings.Contains(got[0], "-A ARTEX-EXEC-0a1b2c3d -p tcp --dport 5432 -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset | -A ARTEX-EXEC-0a1b2c3d -p tcp --dport 9400 -m owner --uid-owner 10001 -m addrtype") {
+			t.Errorf("%s install:\n%s", cmd, strings.Join(got, "\n"))
+		}
+	}
+	ff.listInstalled(nil)
+	ff.calls = nil
+	if restored, err := ff.Update(nil); err != nil || restored != nil || len(ff.restores("iptables-restore")) != 0 {
+		t.Errorf("an intact chain with closed ports was restored: %v, %v, %v", ff.calls, restored, err)
+	}
+	ff.listing["iptables"] = strings.Replace(ff.listing["iptables"], "-A "+ff.chain+" -p tcp -m tcp --dport 5432 -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset\n", "", 1)
+	if restored, err := ff.Update(nil); err != nil || !slices.Equal(repairDetails(restored), []string{"restored iptables: the chain's rules were changed"}) {
+		t.Errorf("a removed closed-port rule: %v, %v", repairDetails(restored), err)
+	}
+}
+
+func TestLocalPorts(t *testing.T) {
+	defer func(o func(netip.Addr) bool) { ownHostAddress = o }(ownHostAddress)
+	ownHostAddress = func(a netip.Addr) bool {
+		return a.IsUnspecified() || a == netip.MustParseAddr("192.168.1.20")
+	}
+	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "db.home":
+			return []netip.Addr{netip.MustParseAddr("192.168.1.20")}, nil
+		case "localhost":
+			return []netip.Addr{netip.MustParseAddr("::1"), netip.MustParseAddr("127.0.0.1")}, nil
+		case "db.lan":
+			return []netip.Addr{netip.MustParseAddr("192.0.2.5")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	for _, tc := range []struct {
+		endpoints []string
+		want      []uint16
+		fails     bool
+	}{
+		{[]string{"localhost:5432"}, []uint16{5432}, false},
+		{[]string{"127.0.0.1:5433", "[::1]:5433", "[::ffff:127.0.0.1]:5434"}, []uint16{5433, 5434}, false},
+		{[]string{"db.lan:5432", "postgres:5432", "192.0.2.6:5432"}, nil, true},
+		{[]string{"db.lan:5432", "192.0.2.6:5432"}, nil, false},
+		{[]string{"192.168.1.20:5435", "db.home:5436", "0.0.0.0:5437", "[::]:5438"}, []uint16{5435, 5436, 5437, 5438}, false},
+		{nil, nil, false},
+	} {
+		got, err := LocalPorts(context.Background(), tc.endpoints, lookup)
+		if !slices.Equal(got, tc.want) || (err != nil) != tc.fails {
+			t.Errorf("%v: got %v, %v; want %v, error %v", tc.endpoints, got, err, tc.want, tc.fails)
+		}
 	}
 }
 
@@ -369,7 +448,7 @@ func TestNameservers(t *testing.T) {
 	if want := []string{"127.0.0.11", "fe80::1%eth0"}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	rules := egressRules(true, "ARTEX-EXEC", Nameservers([]byte(conf)), nil, nil)
+	rules := egressRules(true, "ARTEX-EXEC", closedPorts{}, Nameservers([]byte(conf)), nil, nil)
 	if !strings.Contains(rules, "-d fe80::1/128 -p udp --dport 53") {
 		t.Errorf("zone not stripped:\n%s", rules)
 	}
@@ -386,6 +465,7 @@ type fakeFirewall struct {
 	listing  map[string]string
 	live     map[int]bool
 	ipv6     bool
+	on6      map[uint16]bool
 	warnings []string
 	sweeps   [][2]int
 	sweepErr error
@@ -413,6 +493,7 @@ func newFakeFirewall() *fakeFirewall {
 	}
 	ff.alive = func(pid int) bool { return ff.live[pid] }
 	ff.ipv6InUse = func() bool { return ff.ipv6 }
+	ff.listening6 = func(p uint16) bool { return ff.on6[p] }
 	ff.warn = func(msg string, _ ...any) { ff.warnings = append(ff.warnings, msg) }
 	ff.sweep = func(from, to int) (int, error) {
 		ff.sweeps = append(ff.sweeps, [2]int{from, to})
@@ -460,7 +541,7 @@ func (ff *fakeFirewall) listingWith(v6 bool, allow []netip.Prefix, output ...str
 	}
 	out += "-A OUTPUT -d 127.0.0.11/32 -j DOCKER\n"
 	r := strings.NewReplacer("-p udp --dport", "-p udp -m udp --dport", "-p tcp --dport", "-p tcp -m tcp --dport", "ESTABLISHED,RELATED", "RELATED,ESTABLISHED")
-	for line := range strings.SplitSeq(egressRules(v6, ff.chain, ff.nameservers, ff.proxies, allow), "\n") {
+	for line := range strings.SplitSeq(egressRules(v6, ff.chain, ff.closed, ff.nameservers, ff.proxies, allow), "\n") {
 		if strings.HasPrefix(line, "-A ") {
 			out += r.Replace(line) + "\n"
 		}
@@ -799,6 +880,72 @@ func TestExecFirewallIPv4OnlyWithoutIPv6(t *testing.T) {
 	ff.failing["iptables-restore --noflush"] = true
 	if err := ff.Install(nil); err == nil {
 		t.Error("a failed IPv4 install succeeded")
+	}
+}
+
+// Without ip6tables, Install refuses only when something listens on ::1 at
+// a port the chain closes: serve's own when its listener reaches ::1, or a
+// database port that accepts a connection there. Otherwise it restricts
+// IPv4 only and names the ports left open on ::1.
+func TestExecFirewallClosedPortsWithoutIP6Tables(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		on6     map[uint16]bool
+		serve6  bool
+		fails   string
+		warnsOf string
+	}{
+		{name: "nothing on ::1", warnsOf: "[5432 9400]"},
+		{name: "database on ::1", on6: map[uint16]bool{5432: true}, fails: "[5432]"},
+		{name: "serve on ::1", serve6: true, fails: "[9400]"},
+		{name: "another port on ::1", on6: map[uint16]bool{9400: true}, warnsOf: "[5432 9400]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ff := newFakeFirewall()
+			ff.on6 = tc.on6
+			ff.failing["ip6tables-restore --noflush"] = true
+			var warned []any
+			ff.warn = func(msg string, args ...any) { ff.warnings = append(ff.warnings, msg); warned = args }
+			ff.CloseLocalPorts([]uint16{5432}, []uint16{9400}, tc.serve6)
+			err := ff.Install(nil)
+			if tc.fails != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.fails) || len(ff.families) != 0 {
+					t.Errorf("install %v, families %v; want a refusal naming %s", err, ff.families, tc.fails)
+				}
+				return
+			}
+			if err != nil || !ff.IPv4Only() || len(ff.warnings) != 1 || !strings.Contains(fmt.Sprint(warned...), tc.warnsOf) {
+				t.Errorf("install %v, IPv4Only %v, warnings %q %v", err, ff.IPv4Only(), ff.warnings, warned)
+			}
+		})
+	}
+}
+
+func TestListensOnLoopback6(t *testing.T) {
+	lookup := func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "localhost":
+			return []netip.Addr{netip.MustParseAddr("::1"), netip.MustParseAddr("127.0.0.1")}, nil
+		case "v6only":
+			return []netip.Addr{netip.MustParseAddr("::1")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	for listen, want := range map[string]bool{
+		":9400":           true,
+		"[::]:9400":       true,
+		"0.0.0.0:9400":    true,
+		"[::1]:9400":      true,
+		"127.0.0.1:9400":  false,
+		"192.0.2.1:9400":  false,
+		"localhost:9400":  false,
+		"v6only:9400":     true,
+		"unresolved:9400": true,
+		"no port":         true,
+	} {
+		if got := ListensOnLoopback6(context.Background(), listen, lookup); got != want {
+			t.Errorf("ListensOnLoopback6(%q) = %v, want %v", listen, got, want)
+		}
 	}
 }
 

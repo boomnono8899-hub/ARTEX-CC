@@ -486,7 +486,11 @@ func (s *sink) Request(f *mproxy.Flow) {
 	}
 	if res.Changed {
 		r := f.Request
+		before := r.URL.Host
 		r.Method, r.URL, r.Header, r.Body = res.Request.Method, res.Request.URL, res.Request.Header, res.Request.Body
+		if r.URL != nil && r.URL.Host != before {
+			s.t.refuseRequest(f)
+		}
 	}
 }
 

@@ -1,7 +1,26 @@
 #!/bin/sh
 set -eu
 
-PG_DSN="${ARTEX_PG:?ARTEX_PG must be set}"
+# init and serve read ARTEX_PG from the environment rather than --pg, so a
+# password in it stays out of their command lines, which every user in the
+# container can read.
+: "${ARTEX_PG:?ARTEX_PG must be set}"
+
+# Before the compose stack generated its database password, ARTEX_PG in .env
+# could carry the old fixed one. A password in ARTEX_PG overrides PGPASSFILE.
+old_password=
+case "$ARTEX_PG" in
+*://ccartex:ccartex@postgres | *://ccartex:ccartex@postgres[:/?]*) old_password=1 ;;
+*://*@postgres[:/?]*[?\&]password=ccartex | *://*@postgres[:/?]*[?\&]password=ccartex\&*) old_password=1 ;;
+*host=postgres | *"host=postgres "* | *host=\'postgres\'*)
+    case " $ARTEX_PG " in
+    *" password=ccartex "* | *" password='ccartex' "*) old_password=1 ;;
+    esac
+    ;;
+esac
+if [ -n "$old_password" ]; then
+    echo "[artex] warning: ARTEX_PG carries the old default password ccartex, which the postgres service replaces on upgrade. Remove ARTEX_PG from .env, or the password from it, so ARTEX reads the generated one from ${PGPASSFILE:-its pgpass file}." >&2
+fi
 
 # First-run initialization: create an engagement if none exists. Its output
 # describes a host stdio setup; the banner serve prints covers Docker.
@@ -12,7 +31,6 @@ if [ ! -f /app/data/.artex.json ]; then
     i=0
     while [ "$i" -lt 30 ]; do
         if /app/artex-cc init \
-            --pg "$PG_DSN" \
             --data /app/data \
             --goal "${ARTEX_GOAL:-Pentest engagement}" >/dev/null 2>&1; then
             break
@@ -41,7 +59,6 @@ fi
 
 exec /app/artex-cc serve \
     --listen :9400 \
-    --pg "$PG_DSN" \
     --data /app/data \
     --proxy "${ARTEX_PROXY:-0.0.0.0:8788}" \
     --web \

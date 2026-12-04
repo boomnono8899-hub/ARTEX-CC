@@ -1220,11 +1220,15 @@ func TestRunnerShellArgsAndScopeHook(t *testing.T) {
 	if rec := post("wrong", `{"tool_name":"Bash","tool_input":{"command":"nmap 10.0.0.1"}}`); rec.Code != http.StatusUnauthorized {
 		t.Errorf("wrong token = %d", rec.Code)
 	}
-	tok, _ := os.ReadFile(filepath.Join(dataDir, scopeTokenFile))
-	if string(tok) != r.ScopeToken() {
-		t.Errorf("token file does not hold the token")
+	tok, _ := os.ReadFile(filepath.Join(dataDir, hookTokenDir, conv.ID))
+	if string(tok) != r.HookToken(conv.ID) || !strings.Contains(s.Hooks.PreToolUse[0].Hooks[0].Command, filepath.Join(dataDir, hookTokenDir, conv.ID)) {
+		t.Errorf("the conversation's token file does not hold its token")
 	}
-	if rec := post(r.ScopeToken(), `{"tool_name":"Bash","tool_input":{"command":"nmap 10.0.0.1"}}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"decision":"deny"`) || !strings.Contains(rec.Body.String(), "10.0.0.1") {
+	other := "00000000-0000-4000-8000-000000000000" + string(tok[strings.LastIndexByte(string(tok), '.'):])
+	if rec := post(other, `{"tool_name":"Bash","tool_input":{"command":"id"}}`); rec.Code != http.StatusUnauthorized {
+		t.Errorf("the token's mac under another conversation id = %d", rec.Code)
+	}
+	if rec := post(r.HookToken(""), `{"tool_name":"Bash","tool_input":{"command":"nmap 10.0.0.1"}}`); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"decision":"deny"`) || !strings.Contains(rec.Body.String(), "10.0.0.1") {
 		t.Errorf("out-of-scope target = %d %s", rec.Code, rec.Body.String())
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, chatWorkspacesDir, conv.ID, "x.sh"), []byte("dig internal.example\n"), 0o600); err != nil {
@@ -1294,7 +1298,7 @@ func TestRunnerHookApprovals(t *testing.T) {
 	call := func(tool, input string) hookDecision {
 		body := `{"conversation":"` + conv.ID + `","tool_name":"` + tool + `","tool_input":` + input + `}`
 		req := httptest.NewRequest(http.MethodPost, "/runner/pretooluse", strings.NewReader(body))
-		req.Header.Set("X-Artex-Runner-Token", r.ScopeToken())
+		req.Header.Set("X-Artex-Runner-Token", r.HookToken(conv.ID))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		var d hookDecision
@@ -1403,7 +1407,7 @@ func TestRunnerHookBoundsScopeChecks(t *testing.T) {
 		store.scopeChecks = nil
 		body, _ := json.Marshal(map[string]any{"conversation": conv.ID, "tool_name": "Bash", "tool_input": map[string]string{"command": c.cmd}})
 		req := httptest.NewRequest(http.MethodPost, "/runner/pretooluse", strings.NewReader(string(body)))
-		req.Header.Set("X-Artex-Runner-Token", r.ScopeToken())
+		req.Header.Set("X-Artex-Runner-Token", r.HookToken(conv.ID))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		var d hookDecision

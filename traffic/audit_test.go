@@ -33,6 +33,10 @@ func (f *fakeAuditor) Emit(stream audit.Stream, ev audit.Event) error {
 	return nil
 }
 
+func (f *fakeAuditor) Alert(stream audit.Stream, a audit.Alert) error {
+	return f.Emit(stream, a.Event())
+}
+
 func (f *fakeAuditor) wait(t *testing.T, name string, n int) []audit.Event {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

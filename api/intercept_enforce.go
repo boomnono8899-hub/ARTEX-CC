@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -173,7 +172,7 @@ const captureTool = "mcp__" + builtinMCPName + "__capture_command_output"
 
 // toolCall is a pending tool call the pre-tool-use hook reports.
 type toolCall struct {
-	Conversation string          `json:"conversation"`
+	Conversation string          `json:"-"`
 	ToolName     string          `json:"tool_name"`
 	ToolInput    json.RawMessage `json:"tool_input"`
 	Cwd          string          `json:"cwd,omitempty"`
@@ -312,8 +311,9 @@ type hookDecision struct {
 func deny(reason string) hookDecision { return hookDecision{Decision: "deny", Reason: reason} }
 
 // RunnerHookHandler answers the chat conversations' PreToolUse hook: POST
-// {"conversation", "tool_name", "tool_input", "cwd"} with the runner token
-// returns {"decision": "allow"|"deny", "reason"}. A Bash call, or an ARTEX
+// {"tool_name", "tool_input", "cwd"} with a conversation's hook token
+// returns {"decision": "allow"|"deny", "reason"} for a call of the
+// conversation the token was issued to. A Bash call, or an ARTEX
 // tool call that is not read-only, must pass the usage gate, and a shell
 // command, from Bash or capture_command_output, must name only in-scope
 // targets; then the intercept rules apply, and a call they mark ask waits
@@ -321,7 +321,7 @@ func deny(reason string) hookDecision { return hookDecision{Decision: "deny", Re
 func (a *API) RunnerHookHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		runner, ok := a.runner.(*Runner)
-		if !ok || runner.ScopeToken() == "" {
+		if !ok || runner.hookKey == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -330,7 +330,8 @@ func (a *API) RunnerHookHandler() http.Handler {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get(scopeTokenHdr)), []byte(runner.ScopeToken())) != 1 {
+		conversation, ok := runner.hookConversation(r.Header.Get(scopeTokenHdr))
+		if !ok {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -339,6 +340,7 @@ func (a *API) RunnerHookHandler() http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
+		call.Conversation = conversation
 		d, err := a.decideToolCall(r.Context(), runner, call)
 		if err != nil {
 			slog.Error("runner hook", "tool", call.ToolName, "err", err)

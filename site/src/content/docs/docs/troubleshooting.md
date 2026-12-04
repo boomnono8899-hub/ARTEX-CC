@@ -113,7 +113,13 @@ Without user namespaces, uids are the same on the host and in every container: t
 
 ## Agents' `nmap` or `ssh` fails with `connection refused` or `Operation not permitted`
 
-In Docker, [executor egress](/docs/web-ui/#executor-egress) is `scope` by default, so chat agents' commands reach directly only the in-scope IPs and CIDRs and the addresses in-scope domain names themselves resolve to. With no scope rules nothing is reachable beyond the proxy, and a `*.example.com` rule covers `example.com` alone. Add the target's IP or a CIDR to the scope; it takes effect within 30 seconds. HTTP and HTTPS through the proxy reach any host regardless. To lift the restriction, set `ARTEX_EXEC_EGRESS=off` in `.env`.
+In Docker, [executor egress](/docs/web-ui/#executor-egress) is `scope` by default, so chat agents' commands reach directly only the in-scope IPs and CIDRs and the addresses in-scope domain names themselves resolve to. With no scope rules nothing is reachable beyond the proxy, and a `*.example.com` rule covers `example.com` alone. Add the target's IP or a CIDR to the scope; it takes effect within 30 seconds. A domain rule also never opens an address internal to the ARTEX host (loopback, link-local, multicast, the host's own addresses or the database's) and writes an `egress.scope_internal_address` alert instead; an IP or CIDR rule for that address opens it. HTTP and HTTPS through the proxy reach any host regardless, apart from the [internal destinations](#the-proxy-answers-403-with-artex-recording-proxy-refused) it refuses. To lift the restriction, set `ARTEX_EXEC_EGRESS=off` in `.env`.
+
+## The proxy answers `403` with `ARTEX recording proxy refused`
+
+The recording proxy does not relay to destinations internal to ARTEX: the database `ARTEX_PG` names, the server's own listen ports on its own addresses, and link-local and cloud metadata addresses such as `169.254.169.254` and `fd00:ec2::254`. A link-local target that is really in scope goes through once its IP or a CIDR is in the scope; the database and the server's own listeners never do. An Anthropic API gateway at a link-local address goes through once `ANTHROPIC_BASE_URL` or `ARTEX_ANTHROPIC_HOSTS` names it. Each refusal writes an `egress.proxy_refused` alert to `agent.jsonl`, at most one a minute for the same reason, address and client. See [Executor egress](/docs/web-ui/#executor-egress).
+
+A `502` with `ARTEX recording proxy could not resolve` means the proxy could not look up the name to check it, so it did not connect. Check DNS on the `serve` host.
 
 ## Agents' commands fail behind a VPN, or a firewall rule of yours blocks them
 
@@ -138,6 +144,10 @@ The checkout was updated but the `artex` image was not rebuilt, so the container
 ```sh
 docker compose up --build
 ```
+
+## `artex` cannot log in to PostgreSQL after upgrading Docker
+
+The compose stack now generates the database password, and replaces the old fixed one on the first start after upgrading (see [Docker database password](/docs/configuration/#docker-database-password)). If `artex` exits with `failed to open store` and `password authentication failed`, check that both services run from the new `docker-compose.yml` and mount the `secrets` volume (`docker compose up -d`, not a restart of old containers), and look for `setting a generated password ... failed` in `docker compose logs postgres`. A Docker stdio MCP config that passes `--pg` with the old password needs that argument removed, and an `ARTEX_PG` in `.env` that carries it needs the password removed.
 
 ## Docker starts with an empty engagement after upgrading
 
@@ -197,7 +207,7 @@ With `--web` (which the Docker image uses), `/mcp` requires `Authorization: Bear
 docker compose exec artex cat /app/data/mcp-config.json
 ```
 
-Without `--web`, `/mcp` requires the bearer token only when `ARTEX_MCP_TOKEN` is set on the server; send that value. See [MCP clients](/docs/mcp-clients/#generic-stdio).
+Without `--web`, `/mcp` requires the bearer token only when `ARTEX_MCP_TOKEN` is set on the server, which `serve` as root on Linux requires; send that value. See [MCP clients](/docs/mcp-clients/#generic-stdio).
 
 A rejected `X-Artex-Identity` header gets `400` with the reason in the body, not `401`. See [When a token is rejected](/docs/mcp-clients/#when-a-token-is-rejected).
 
@@ -212,6 +222,18 @@ A request that arrives on a loopback address must carry a `Host` of `localhost`,
 ## Web UI writes get `403` with `cross-origin request refused`
 
 A browser write (POST, PUT, PATCH, DELETE) must come from an `Origin` that matches the request's `Host` or is listed with `--allowed-host`, and must not carry `Sec-Fetch-Site: cross-site` or `same-site`. A reverse proxy that rewrites `Host` to `localhost` makes every write from the public name fail this check, while page loads keep working. Start `serve` with `--allowed-host` set to the name in the browser's address bar, or have the proxy forward the original `Host` and list it. See [Behind a reverse proxy](/docs/web-ui/#behind-a-reverse-proxy).
+
+## `serve` refuses to start: `serve runs as root on Linux, so capture_command_output runs commands on this host as executor users`
+
+`serve` runs as root on Linux over HTTP without `--web`. `capture_command_output` then runs commands as an unprivileged executor user, which can connect to a loopback listener as well as anything else on the host, so `/mcp` must not be open there. Set `ARTEX_MCP_TOKEN` (for example `export ARTEX_MCP_TOKEN=$(openssl rand -hex 32)`) and send it as `Authorization: Bearer <token>`, run `serve` as an ordinary user, or use `--stdio`. With `--web`, `/mcp` already requires a token and the web UI requires a password for the same reason.
+
+## The web UI asks for a password on `localhost`
+
+A loopback listener requires password login when agents' commands run on the same host: when `serve` runs as root on Linux, where `capture_command_output` and the chat shell run commands as executor users, or when `ARTEX_CHAT_SHELL=on`. Those commands can reach the loopback listener, so an open UI would let them change the scope or approve their own work. Set a password with the setup token from the startup banner, as in [Authentication](/docs/web-ui/#authentication).
+
+## The `artex` container warns that `ARTEX_PG carries the old default password`
+
+`.env` sets `ARTEX_PG` with the password `ccartex`, which the `postgres` service replaced with a generated one on upgrade, and a password in `ARTEX_PG` overrides the `pgpass` file the generated one is in. Remove `ARTEX_PG` from `.env`, or the `:ccartex` from it, and run `docker compose up -d`. See [Docker database password](/docs/configuration/#docker-database-password).
 
 ## `serve --stdio` refuses to start: `--allowed-host (or ARTEX_ALLOWED_HOSTS) needs an HTTP transport`
 

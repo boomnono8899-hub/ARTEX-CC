@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -32,6 +33,12 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 	f.Request.Header.Del("Proxy-Authorization")
 	if f.Request.URL == nil {
 		return
+	}
+	if f.Request.Method != http.MethodConnect && s.t != nil {
+		if s.t.refuseRequest(f) {
+			return
+		}
+		s.t.carryAttribution(f)
 	}
 	if f.Request.Method == http.MethodConnect && (f.ConnContext == nil || f.ConnContext.Intercept) {
 		return
@@ -70,6 +77,14 @@ func otherUpstream(f *mproxy.Flow) bool {
 		port = "80"
 	}
 	return !strings.EqualFold(net.JoinHostPort(f.Request.URL.Hostname(), port), cc.ServerConn.Address)
+}
+
+// ServerConnected closes a connection to a refused address before anything
+// is sent over it.
+func (s *sink) ServerConnected(cc *mproxy.ConnContext) {
+	if s.t != nil {
+		s.t.checkServerConn(cc)
+	}
 }
 
 func (s *sink) ClientDisconnected(cc *mproxy.ClientConn) {
@@ -111,16 +126,25 @@ func pace(f *mproxy.Flow) {
 
 // paceKey is the pacing bucket of a request. A CONNECT target carries no scheme,
 // so host:443 would get a bucket apart from the https requests to the same host
-// once a tunnel is intercepted. Give it the scheme its port implies.
+// once a tunnel is intercepted. Give it the scheme its port implies, and the
+// host the client named, which a passthrough tunnel's pinned address replaces.
 func paceKey(r *mproxy.Request) string {
 	u := r.URL
 	if r.Method == http.MethodConnect && u.Scheme == "" {
-		c := *u
-		c.Scheme = "https"
-		if c.Port() == "80" {
-			c.Scheme = "http"
+		host := u.Host
+		if raw := r.Raw(); raw != nil && raw.Host != "" {
+			host = raw.Host
 		}
-		u = &c
+		return connectPaceKey(host)
+	}
+	return egress.HostKey(u)
+}
+
+// connectPaceKey is the pacing bucket of a CONNECT to host:port.
+func connectPaceKey(hostport string) string {
+	u := &url.URL{Scheme: "https", Host: hostport}
+	if u.Port() == "80" {
+		u.Scheme = "http"
 	}
 	return egress.HostKey(u)
 }

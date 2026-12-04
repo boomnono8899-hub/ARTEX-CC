@@ -20,6 +20,7 @@ import (
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/audit"
 	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
+	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
 
 // Values of ARTEX_EXEC_EGRESS.
@@ -76,10 +77,12 @@ type ExecFirewall struct {
 	uidFrom, uidTo int
 	nameservers    []netip.Addr
 	proxies        []netip.AddrPort
+	closed         closedPorts
 	families       []egressFamily
 	run            func(stdin string, args ...string) (string, error)
 	alive          func(pid int) bool
 	ipv6InUse      func() bool
+	listening6     func(port uint16) bool
 	warn           func(msg string, args ...any)
 	now            func() time.Time
 	applied        map[string]string
@@ -109,10 +112,46 @@ func NewExecFirewall(baseUID int, nameservers []netip.Addr, proxies []netip.Addr
 		run:         runIPTables,
 		alive:       processAlive,
 		ipv6InUse:   hostIPv6InUse,
+		listening6:  listeningOnLoopback6,
 		warn:        slog.Warn,
 		now:         time.Now,
 		sweep:       tools.KillUIDRange,
 	}
+}
+
+// closedPorts are TCP ports on the host's own addresses that executors may
+// not connect to: all for every executor uid, base for baseUID alone.
+// baseOn6 is whether serve's own listener, base's port, reaches ::1.
+type closedPorts struct {
+	all, base []uint16
+	baseUID   int
+	baseOn6   bool
+}
+
+// CloseLocalPorts has the chain reject executors' TCP connections to ports
+// on the host's own addresses, loopback included, ahead of the rule that
+// lets loopback through: all for every executor uid, base only for the base
+// uid capture_command_output runs as, since the conversations' scope hook
+// calls serve's own listener. baseOn6 is whether that listener reaches
+// ::1 (see ListensOnLoopback6). Call it before Install.
+func (f *ExecFirewall) CloseLocalPorts(all, base []uint16, baseOn6 bool) {
+	f.closed = closedPorts{all: all, base: base, baseUID: f.uidFrom, baseOn6: baseOn6}
+}
+
+// exposedOn6 is the closed ports something listens on at ::1: serve's own
+// when its listener reaches ::1, and each of all that accepts a connection
+// there now.
+func (f *ExecFirewall) exposedOn6() []uint16 {
+	var out []uint16
+	if f.closed.baseOn6 {
+		out = append(out, f.closed.base...)
+	}
+	for _, p := range f.closed.all {
+		if f.listening6(p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 type egressFamily struct {
@@ -125,8 +164,9 @@ var egressFamilies = []egressFamily{{false, "iptables"}, {true, "ip6tables"}}
 // Install first removes the chains of serves that are gone, then loads its
 // own chain with allow and hooks it into OUTPUT in one iptables-restore per
 // family, for IPv4 and IPv6. Where ip6tables fails and the host has no IPv6
-// beyond loopback, it restricts IPv4 only; otherwise a failure removes what
-// it installed.
+// beyond loopback, it restricts IPv4 only, unless something listens on ::1
+// at a port the chain closes, which would stay open there; otherwise a
+// failure removes what it installed.
 func (f *ExecFirewall) Install(allow []netip.Prefix) error {
 	for _, fam := range egressFamilies {
 		f.removeStale(fam)
@@ -134,15 +174,22 @@ func (f *ExecFirewall) Install(allow []netip.Prefix) error {
 	f.families = nil
 	f.applied = map[string]string{}
 	for _, fam := range egressFamilies {
-		rules := egressRules(fam.v6, f.chain, f.nameservers, f.proxies, allow)
+		rules := egressRules(fam.v6, f.chain, f.closed, f.nameservers, f.proxies, allow)
 		hooked := strings.TrimSuffix(rules, "COMMIT\n") + "-I OUTPUT 1 " + strings.Join(f.jumpArgs(), " ") + "\nCOMMIT\n"
 		if _, err := f.run(hooked, fam.iptables+"-restore", "--noflush"); err != nil {
 			if fam.v6 {
-				if !f.ipv6InUse() {
-					f.warn("ip6tables is unusable and the host has no IPv6 beyond loopback; executors' egress is restricted for IPv4 only", "err", err)
+				if f.ipv6InUse() {
+					err = fmt.Errorf("IPv6 is configured beyond lo, so ip6tables must work: %w", err)
+				} else if exposed := f.exposedOn6(); len(exposed) > 0 {
+					err = fmt.Errorf("ports %v the chain closes listen on ::1, so ip6tables must work: %w", exposed, err)
+				} else {
+					args := []any{"err", err}
+					if open := slices.Concat(f.closed.all, f.closed.base); len(open) > 0 {
+						args = append(args, "ports_open_on_ipv6_loopback", open)
+					}
+					f.warn("ip6tables is unusable and the host has no IPv6 beyond loopback; executors' egress is restricted for IPv4 only, and the closed local ports are not closed on ::1", args...)
 					continue
 				}
-				err = fmt.Errorf("IPv6 is configured beyond lo, so ip6tables must work: %w", err)
 			}
 			f.Remove()
 			return err
@@ -191,7 +238,7 @@ type EgressRepair struct {
 // ErrEgressUnverified.
 func (f *ExecFirewall) Update(allow []netip.Prefix) (repairs []EgressRepair, err error) {
 	for _, fam := range f.families {
-		rules := egressRules(fam.v6, f.chain, f.nameservers, f.proxies, allow)
+		rules := egressRules(fam.v6, f.chain, f.closed, f.nameservers, f.proxies, allow)
 		output, lerr := f.run("", fam.iptables, "-S", "OUTPUT")
 		if lerr != nil {
 			err = errors.Join(err, fmt.Errorf("%w: %s: %w", ErrEgressUnverified, fam.iptables, lerr))
@@ -704,11 +751,17 @@ func parseEgressChains(listing string) []egressChainInfo {
 // egressRules is the iptables-restore input that replaces the chain's rules
 // for one address family, leaving the rest of the filter table alone.
 // Allowed traffic returns to OUTPUT and is never accepted here.
-func egressRules(v6 bool, chain string, nameservers []netip.Addr, proxies []netip.AddrPort, allow []netip.Prefix) string {
+func egressRules(v6 bool, chain string, closed closedPorts, nameservers []netip.Addr, proxies []netip.AddrPort, allow []netip.Prefix) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "*filter\n:%s - [0:0]\n", chain)
 	rule := func(format string, a ...any) {
 		fmt.Fprintf(&b, "-A %s "+format+"\n", append([]any{chain}, a...)...)
+	}
+	for _, p := range closed.all {
+		rule("-p tcp --dport %d -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset", p)
+	}
+	for _, p := range closed.base {
+		rule("-p tcp --dport %d -m owner --uid-owner %d -m addrtype --dst-type LOCAL -j REJECT --reject-with tcp-reset", p, closed.baseUID)
 	}
 	rule("-o lo -j RETURN")
 	rule("-m conntrack --ctstate ESTABLISHED,RELATED -j RETURN")
@@ -767,9 +820,10 @@ func ResolveEgressPin(getenv func(string) string) (bool, error) {
 // pinning is on, left to the proxy. Pins live in memory: removing the last
 // rule naming a name drops its pin, and a restart pins every rule afresh. It is not safe for concurrent use.
 type ScopeEgress struct {
-	pin   bool
-	alert func(DNSMove)
-	pins  map[string]domainPin
+	pin      bool
+	alert    func(DNSMove)
+	pins     map[string]domainPin
+	internal *internalFilter
 }
 
 func NewScopeEgress(pin bool, alert func(DNSMove)) *ScopeEgress {
@@ -779,6 +833,9 @@ func NewScopeEgress(pin bool, alert func(DNSMove)) *ScopeEgress {
 // Allow resolves rules and returns the prefixes executors may reach directly.
 func (s *ScopeEgress) Allow(ctx context.Context, rules []tools.ScopeRule, lookup func(context.Context, string) ([]netip.Addr, error)) []netip.Prefix {
 	ipScope, domains := scopeTargets(ctx, rules, lookup)
+	if s.internal != nil {
+		domains = s.internal.drop(ctx, ipScope, domains, lookup)
+	}
 	allow, pins, moved := pinDomains(s.pins, ipScope, domains, s.pin)
 	s.pins = pins
 	if s.alert != nil {
@@ -1092,6 +1149,49 @@ func ProxyEgress(ctx context.Context, listen string, lookup func(context.Context
 	return out, nil
 }
 
+// ownHostAddress is the recording proxy's test for one of this host's own
+// addresses or the unspecified address.
+var ownHostAddress = traffic.OwnAddress
+
+// LocalPorts is the ports of endpoints, each host:port, whose host is or
+// resolves to an address of this host: loopback, one of its interfaces'
+// addresses or the unspecified address, as the database's does where
+// PostgreSQL runs on the same host, each name looked up within
+// proxyLookupTimeout. A name that does not resolve adds nothing and an
+// error.
+func LocalPorts(ctx context.Context, endpoints []string, lookup func(context.Context, string) ([]netip.Addr, error)) ([]uint16, error) {
+	var out []uint16
+	var errs error
+	for _, ep := range endpoints {
+		host, portStr, err := net.SplitHostPort(ep)
+		if err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		port, err := strconv.ParseUint(portStr, 10, 16)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("port %q: %w", portStr, err))
+			continue
+		}
+		var addrs []netip.Addr
+		if a, err := netip.ParseAddr(host); err == nil {
+			addrs = append(addrs, a)
+		} else {
+			lctx, cancel := context.WithTimeout(ctx, proxyLookupTimeout)
+			addrs, err = lookup(lctx, host)
+			cancel()
+			if err != nil {
+				errs = errors.Join(errs, fmt.Errorf("resolving %q: %w", host, err))
+				continue
+			}
+		}
+		if slices.ContainsFunc(addrs, func(a netip.Addr) bool { a = a.Unmap().WithZone(""); return a.IsLoopback() || ownHostAddress(a) }) && !slices.Contains(out, uint16(port)) {
+			out = append(out, uint16(port))
+		}
+	}
+	return out, errs
+}
+
 // Nameservers lists the nameserver addresses in resolv.conf content.
 func Nameservers(resolvConf []byte) []netip.Addr {
 	var out []netip.Addr
@@ -1125,6 +1225,52 @@ func hostIPv6InUse() bool {
 	addrs, _ := os.ReadFile("/proc/net/if_inet6")
 	routes, _ := os.ReadFile("/proc/net/ipv6_route")
 	return ipv6InUse(addrs, routes)
+}
+
+// listening6Timeout bounds the connect listeningOnLoopback6 tries.
+const listening6Timeout = 500 * time.Millisecond
+
+// listeningOnLoopback6 reports whether something accepts a TCP connection
+// on [::1]:port.
+func listeningOnLoopback6(port uint16) bool {
+	c, err := net.DialTimeout("tcp6", net.JoinHostPort("::1", strconv.Itoa(int(port))), listening6Timeout)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// ListensOnLoopback6 reports whether a TCP listener on listen, a host and
+// port, reaches ::1, choosing the address as net.Listen does: an empty host
+// or any unspecified address listens on both families, and a name listens
+// on its first IPv4 address if it has one, else its first. A name that
+// does not resolve counts as reaching ::1.
+func ListensOnLoopback6(ctx context.Context, listen string, lookup func(context.Context, string) ([]netip.Addr, error)) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return true
+	}
+	if host == "" {
+		return true
+	}
+	var addrs []netip.Addr
+	if a, err := netip.ParseAddr(host); err == nil {
+		addrs = []netip.Addr{a}
+	} else {
+		lctx, cancel := context.WithTimeout(ctx, proxyLookupTimeout)
+		addrs, err = lookup(lctx, host)
+		cancel()
+		if err != nil || len(addrs) == 0 {
+			return true
+		}
+	}
+	a := addrs[0]
+	if i := slices.IndexFunc(addrs, func(a netip.Addr) bool { return a.Unmap().Is4() }); i >= 0 {
+		a = addrs[i]
+	}
+	a = a.WithZone("")
+	return a.IsUnspecified() || a.Unmap() == netip.IPv6Loopback()
 }
 
 func processAlive(pid int) bool {

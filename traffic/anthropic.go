@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,19 +106,28 @@ type AnthropicConfig struct {
 }
 
 type anthropicStream struct {
-	match  hostMatcher
-	dir    string
-	key    []byte
-	bodies bool
-	roots  *x509.CertPool
-	mu     sync.Mutex
+	match hostMatcher
+	// configured matches the hosts ANTHROPIC_BASE_URL and
+	// ARTEX_ANTHROPIC_HOSTS name, beyond the defaults.
+	configured hostMatcher
+	dir        string
+	key        []byte
+	bodies     bool
+	roots      *x509.CertPool
+	mu         sync.Mutex
 }
 
 // SetAnthropic routes the Anthropic hosts to their own stream. Until it is
 // called the default hosts are still kept out of the target store, but
 // nothing of them is written.
 func (t *Traffic) SetAnthropic(c AnthropicConfig) error {
-	a := &anthropicStream{match: newHostMatcher(c.Hosts), key: c.Key, bodies: c.Bodies, roots: c.Roots}
+	var configured []string
+	for _, h := range c.Hosts {
+		if !slices.Contains(DefaultAnthropicHosts, h) {
+			configured = append(configured, h)
+		}
+	}
+	a := &anthropicStream{match: newHostMatcher(c.Hosts), configured: newHostMatcher(configured), key: c.Key, bodies: c.Bodies, roots: c.Roots}
 	if c.Dir != "" {
 		dir, err := filepath.Abs(c.Dir)
 		if err != nil {
@@ -139,15 +149,29 @@ func (t *Traffic) SetAnthropic(c AnthropicConfig) error {
 }
 
 // anthropicOwns reports whether f belongs to the anthropic stream, which the
-// target store, rewrite rules, hooks and pacing never see.
+// target store, rewrite rules, hooks and pacing never see. A CONNECT is
+// matched on the authority the client sent, since admitConnect may have
+// pointed its URL at the address it checked.
 func (t *Traffic) anthropicOwns(f *mproxy.Flow) bool {
 	if t == nil || f == nil || f.Request == nil {
 		return false
 	}
-	if a := t.anthropic.Load(); a != nil {
-		return a.match.match(f.Request.URL)
+	u := f.Request.URL
+	if raw := f.Request.Raw(); f.Request.Method == http.MethodConnect && raw != nil && raw.Host != "" {
+		u = &url.URL{Host: raw.Host}
 	}
-	return defaultAnthropicMatcher.match(f.Request.URL)
+	if a := t.anthropic.Load(); a != nil {
+		return a.match.match(u)
+	}
+	return defaultAnthropicMatcher.match(u)
+}
+
+// anthropicConfigured reports whether host:port is an Anthropic host that
+// ANTHROPIC_BASE_URL or ARTEX_ANTHROPIC_HOSTS names, such as a gateway, which
+// the proxy reaches even at a link-local address.
+func (t *Traffic) anthropicConfigured(host string, port int) bool {
+	a := t.anthropic.Load()
+	return a != nil && a.configured.match(&url.URL{Host: net.JoinHostPort(host, strconv.Itoa(port))})
 }
 
 const maskedValue = "[masked]"

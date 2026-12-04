@@ -59,7 +59,7 @@ func (h *hookHarness) call(t *testing.T, id, tool string) hookDecision {
 	t.Helper()
 	body := `{"conversation":"` + id + `","tool_name":"` + tool + `","tool_input":{}}`
 	req := httptest.NewRequest(http.MethodPost, "/runner/pretooluse", strings.NewReader(body))
-	req.Header.Set(scopeTokenHdr, h.r.ScopeToken())
+	req.Header.Set(scopeTokenHdr, h.r.HookToken(id))
 	rec := httptest.NewRecorder()
 	h.a.RunnerHookHandler().ServeHTTP(rec, req)
 	var d hookDecision
@@ -187,7 +187,7 @@ func TestRunnerHookGatesCaptureCommandOutput(t *testing.T) {
 	call := func(tool, cmd string) hookDecision {
 		body, _ := json.Marshal(map[string]any{"conversation": conv.ID, "tool_name": tool, "tool_input": map[string]any{"finding_id": 1, "command": cmd}})
 		req := httptest.NewRequest(http.MethodPost, "/runner/pretooluse", strings.NewReader(string(body)))
-		req.Header.Set(scopeTokenHdr, h.r.ScopeToken())
+		req.Header.Set(scopeTokenHdr, h.r.HookToken(conv.ID))
 		rec := httptest.NewRecorder()
 		h.a.RunnerHookHandler().ServeHTTP(rec, req)
 		var d hookDecision
@@ -241,7 +241,7 @@ func TestRunnerHookCommandKey(t *testing.T) {
 	call := func(tool, input string) hookDecision {
 		body := `{"conversation":"` + conv.ID + `","tool_name":"` + tool + `","tool_input":` + input + `}`
 		req := httptest.NewRequest(http.MethodPost, "/runner/pretooluse", strings.NewReader(body))
-		req.Header.Set(scopeTokenHdr, h.r.ScopeToken())
+		req.Header.Set(scopeTokenHdr, h.r.HookToken(conv.ID))
 		rec := httptest.NewRecorder()
 		h.a.RunnerHookHandler().ServeHTTP(rec, req)
 		var d hookDecision

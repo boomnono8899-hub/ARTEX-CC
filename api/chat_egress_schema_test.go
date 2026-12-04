@@ -50,3 +50,23 @@ func TestEgressFirewallAlertMatchesSchema(t *testing.T) {
 	lines := schematest.ReadLines(t, filepath.Join(dir, "agent.jsonl"), 2)
 	schematest.Check(t, audit.EventAlert+".egress.firewall", lines)
 }
+
+func TestEgressInternalAlertMatchesSchema(t *testing.T) {
+	dir := t.TempDir()
+	log, err := audit.Open(audit.Options{
+		Dir:       dir,
+		Resource:  audit.Resource{ServiceVersion: schematest.ServiceVersion, InstanceID: schematest.InstanceID, EngagementID: 7},
+		Heartbeat: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close() })
+
+	alert := EgressInternalAlert(log)
+	alert(InternalDrop{Kind: "domain", Value: "db.example.test", Name: "db.example.test", Addr: netip.MustParseAddr("10.9.0.2"), Reason: InternalDatabase})
+	alert(InternalDrop{Kind: "root_domain", Value: "example.test", Name: "meta.example.test", Addr: netip.MustParseAddr("169.254.169.254"), Reason: InternalLinkLocal})
+
+	lines := schematest.ReadLines(t, filepath.Join(dir, "agent.jsonl"), 2)
+	schematest.Check(t, audit.EventAlert+".egress.scope_internal_address", lines)
+}

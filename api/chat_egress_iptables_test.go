@@ -4,9 +4,12 @@ package api
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -348,4 +351,193 @@ func TestExecFirewallUnlistableChainAbove(t *testing.T) {
 	if repairs, err := fw.Update(nil); err != nil || len(repairs) != 0 {
 		t.Errorf("with the chain below the jump: repairs %v, %v", repairs, err)
 	}
+}
+
+// TestExecFirewallClosedPorts installs a chain that closes one local port to
+// every executor and another to the base executor alone, checks that Update
+// takes the installed rules as intact, and that executors' connections to
+// those ports on loopback and on the host's own address are rejected while
+// other local ports stay open.
+func TestExecFirewallClosedPorts(t *testing.T) {
+	if os.Getenv("ARTEX_TEST_IPTABLES") != "1" || os.Geteuid() != 0 {
+		t.Skip("set ARTEX_TEST_IPTABLES=1 and run as root in a throwaway container")
+	}
+	listen := func() int {
+		l, err := net.Listen("tcp4", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				_ = c.Close()
+			}
+		}()
+		return l.Addr().(*net.TCPAddr).Port
+	}
+	db, serve, proxy := listen(), listen(), listen()
+	fw := NewExecFirewall(10001, nil, nil)
+	fw.CloseLocalPorts([]uint16{uint16(db)}, []uint16{uint16(serve)}, false)
+	if err := fw.Install(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Remove()
+	if repairs, err := fw.Update(nil); err != nil || len(repairs) != 0 {
+		t.Fatalf("an intact chain was repaired: %v, %v", repairs, err)
+	}
+
+	dials := executorDialer(t)
+	hosts := []string{"127.0.0.1"}
+	if own := ownIPv4(); own != "" {
+		hosts = append(hosts, own)
+	}
+	for _, host := range hosts {
+		for _, tc := range []struct {
+			uid, port int
+			want      bool
+		}{
+			{10001, db, false}, {10001, serve, false}, {10001, proxy, true},
+			{10002, db, false}, {10002, serve, true}, {10002, proxy, true},
+			{0, db, true}, {0, serve, true},
+		} {
+			if got := dials(tc.uid, net.JoinHostPort(host, strconv.Itoa(tc.port))); got != tc.want {
+				t.Errorf("uid %d to %s:%d connected %v, want %v", tc.uid, host, tc.port, got, tc.want)
+			}
+		}
+	}
+}
+
+// executorDialer copies the test binary where executor uids can run it and
+// returns what reports whether uid connects to addr, through
+// TestExecFirewallDialHelper.
+func executorDialer(t *testing.T) func(uid int, addr string) bool {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "fw-dial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	exe := filepath.Join(dir, "dial")
+	self, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, self, 0o755); err != nil { //nolint:gosec // the test binary, run as an executor uid
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // the executor uid must reach the binary
+		t.Fatal(err)
+	}
+	return func(uid int, addr string) bool {
+		cmd := exec.Command(exe, "-test.run=^TestExecFirewallDialHelper$")
+		cmd.Env = append(os.Environ(), "ARTEX_TEST_DIAL="+addr)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid)}} //nolint:gosec // test uids
+		out, err := cmd.CombinedOutput()
+		if err != nil && !strings.Contains(string(out), "DIAL FAILED") {
+			t.Fatalf("dial helper as %d: %v: %s", uid, err, out)
+		}
+		return err == nil
+	}
+}
+
+// TestExecFirewallClosedPortsIPv6Loopback closes a port listening on ::1:
+// with ip6tables working, the base executor is refused there; without it,
+// Install fails rather than leave the port open.
+func TestExecFirewallClosedPortsIPv6Loopback(t *testing.T) {
+	if os.Getenv("ARTEX_TEST_IPTABLES") != "1" || os.Geteuid() != 0 {
+		t.Skip("set ARTEX_TEST_IPTABLES=1 and run as root in a throwaway container")
+	}
+	l, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("no IPv6 loopback: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	port := l.Addr().(*net.TCPAddr).Port
+	fw := NewExecFirewall(10001, nil, nil)
+	fw.CloseLocalPorts([]uint16{uint16(port)}, nil, false)
+	if err := fw.Install(nil); err != nil {
+		if !strings.Contains(err.Error(), "listen on ::1") || !strings.Contains(err.Error(), strconv.Itoa(port)) {
+			t.Fatalf("install failed for another reason: %v", err)
+		}
+		if out, _ := runIPTables("", "iptables", "-S"); strings.Contains(out, fw.Chain()) {
+			t.Errorf("a failed install left its chain:\n%s", out)
+		}
+		t.Logf("ip6tables unusable, install refused: %v", err)
+		return
+	}
+	defer fw.Remove()
+	if fw.IPv4Only() {
+		t.Fatal("installed IPv4 only with a closed port listening on ::1")
+	}
+	if dials := executorDialer(t); dials(10001, net.JoinHostPort("::1", strconv.Itoa(port))) {
+		t.Error("the base executor connected to the closed port on ::1")
+	}
+}
+
+// TestExecFirewallClosedPortsNothingOnIPv6Loopback closes a port nothing
+// listens on at ::1: without ip6tables, Install restricts IPv4 only and
+// warns, naming the port.
+func TestExecFirewallClosedPortsNothingOnIPv6Loopback(t *testing.T) {
+	if os.Getenv("ARTEX_TEST_IPTABLES") != "1" || os.Geteuid() != 0 {
+		t.Skip("set ARTEX_TEST_IPTABLES=1 and run as root in a throwaway container")
+	}
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	port := l.Addr().(*net.TCPAddr).Port
+	fw := NewExecFirewall(10001, nil, nil)
+	var warned []string
+	fw.warn = func(msg string, args ...any) { warned = append(warned, msg+" "+fmt.Sprint(args...)) }
+	fw.CloseLocalPorts([]uint16{uint16(port)}, nil, false)
+	if err := fw.Install(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Remove()
+	if fw.IPv4Only() {
+		if len(warned) != 1 || !strings.Contains(warned[0], "IPv4 only") || !strings.Contains(warned[0], strconv.Itoa(port)) {
+			t.Errorf("IPv4 only without naming the open port: %q", warned)
+		}
+		t.Logf("ip6tables unusable, IPv4 only: %q", warned)
+	} else if len(warned) != 0 {
+		t.Errorf("warned with ip6tables working: %q", warned)
+	}
+}
+
+// TestExecFirewallDialHelper connects to ARTEX_TEST_DIAL for
+// TestExecFirewallClosedPorts, which runs it as an executor uid.
+func TestExecFirewallDialHelper(t *testing.T) {
+	addr := os.Getenv("ARTEX_TEST_DIAL")
+	if addr == "" {
+		t.Skip("run by TestExecFirewallClosedPorts")
+	}
+	c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("DIAL FAILED: %v", err)
+	}
+	_ = c.Close()
+}
+
+func ownIPv4() string {
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			return n.IP.String()
+		}
+	}
+	return ""
 }

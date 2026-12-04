@@ -17,18 +17,17 @@ import (
 // the server denies it or cannot be asked.
 func cmdHook(args []string) {
 	if len(args) == 0 || args[0] != "pre-tool-use" {
-		fmt.Fprintln(os.Stderr, "usage: artex-cc hook pre-tool-use --url URL --token-file FILE --conversation ID")
+		fmt.Fprintln(os.Stderr, "usage: artex-cc hook pre-tool-use --url URL --token-file FILE")
 		os.Exit(2)
 	}
 	fs := flag.NewFlagSet("hook pre-tool-use", flag.ExitOnError)
 	hookURL := fs.String("url", "", "the server's /runner/pretooluse endpoint")
-	tokenFile := fs.String("token-file", "", "file holding the runner hook token")
-	conversation := fs.String("conversation", "", "the conversation whose call this is")
+	tokenFile := fs.String("token-file", "", "file holding the conversation's hook token")
 	fs.Parse(args[1:])
-	os.Exit(runPreToolUseHook(os.Stdin, os.Stderr, *hookURL, *tokenFile, *conversation))
+	os.Exit(runPreToolUseHook(os.Stdin, os.Stderr, *hookURL, *tokenFile))
 }
 
-func runPreToolUseHook(stdin io.Reader, stderr io.Writer, hookURL, tokenFile, conversation string) int {
+func runPreToolUseHook(stdin io.Reader, stderr io.Writer, hookURL, tokenFile string) int {
 	var ev struct {
 		ToolName  string          `json:"tool_name"`
 		ToolInput json.RawMessage `json:"tool_input"`
@@ -38,7 +37,7 @@ func runPreToolUseHook(stdin io.Reader, stderr io.Writer, hookURL, tokenFile, co
 		fmt.Fprintln(stderr, "Blocked: the ARTEX hook could not read this tool call.")
 		return 2
 	}
-	decision, reason, err := askHook(hookURL, tokenFile, conversation, ev.ToolName, ev.Cwd, ev.ToolInput)
+	decision, reason, err := askHook(hookURL, tokenFile, ev.ToolName, ev.Cwd, ev.ToolInput)
 	if err != nil {
 		fmt.Fprintf(stderr, "Blocked: ARTEX could not check this %s call (%v). Try again shortly.\n", ev.ToolName, err)
 		return 2
@@ -50,12 +49,12 @@ func runPreToolUseHook(stdin io.Reader, stderr io.Writer, hookURL, tokenFile, co
 	return 0
 }
 
-func askHook(hookURL, tokenFile, conversation, tool, cwd string, input json.RawMessage) (string, string, error) {
+func askHook(hookURL, tokenFile, tool, cwd string, input json.RawMessage) (string, string, error) {
 	token, err := os.ReadFile(tokenFile) //nolint:gosec // the runner names its own token file
 	if err != nil {
 		return "", "", err
 	}
-	body, _ := json.Marshal(map[string]any{"conversation": conversation, "tool_name": tool, "tool_input": input, "cwd": cwd})
+	body, _ := json.Marshal(map[string]any{"tool_name": tool, "tool_input": input, "cwd": cwd})
 	req, err := http.NewRequest(http.MethodPost, hookURL, bytes.NewReader(body))
 	if err != nil {
 		return "", "", err

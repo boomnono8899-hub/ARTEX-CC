@@ -17,6 +17,7 @@ import (
 // AuditEmitter writes events to the audit streams; *audit.Log satisfies it.
 type AuditEmitter interface {
 	Emit(stream audit.Stream, ev audit.Event) error
+	Alert(stream audit.Stream, a audit.Alert) error
 }
 
 type auditRef struct{ e AuditEmitter }
@@ -142,7 +143,11 @@ func (t *Traffic) openTunnel(f *mproxy.Flow) {
 	if t.auditor.Load() == nil || f.ConnContext == nil || f.ConnContext.ClientConn == nil {
 		return
 	}
-	t.tunnels.Store(f.ConnContext.ClientConn, &tunnel{host: f.Request.URL.Hostname(), port: portOf(f.Request.URL), start: f.StartTime, attr: t.attributionOf(f), anthropic: t.anthropicOwns(f)})
+	host := f.Request.URL.Hostname()
+	if raw := f.Request.Raw(); raw != nil {
+		host = hostOnly(raw.Host)
+	}
+	t.tunnels.Store(f.ConnContext.ClientConn, &tunnel{host: host, port: portOf(f.Request.URL), start: f.StartTime, attr: t.attributionOf(f), anthropic: t.anthropicOwns(f)})
 }
 
 func (t *Traffic) closeTunnel(cc *mproxy.ClientConn, err error) {

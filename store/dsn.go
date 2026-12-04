@@ -1,10 +1,14 @@
 package store
 
 import (
+	"net"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const redactedPassword = "***"
@@ -31,4 +35,25 @@ func RedactDSN(dsn string) string {
 		}
 	}
 	return urlPasswordParam.ReplaceAllString(dsn, "${1}"+redactedPassword)
+}
+
+// DSNEndpoints lists the host:port of every server a PostgreSQL connection
+// string names, fallbacks included, leaving out Unix sockets.
+func DSNEndpoints(dsn string) ([]string, error) {
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	add := func(host string, port uint16) {
+		ep := net.JoinHostPort(host, strconv.Itoa(int(port)))
+		if host != "" && !strings.HasPrefix(host, "/") && !slices.Contains(out, ep) {
+			out = append(out, ep)
+		}
+	}
+	add(cfg.Host, cfg.Port)
+	for _, f := range cfg.Fallbacks {
+		add(f.Host, f.Port)
+	}
+	return out, nil
 }

@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,6 +33,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SREsAreHumanToo/ARTEX-CC/egress"
 	"github.com/SREsAreHumanToo/ARTEX-CC/internal/fsperm"
 	"github.com/SREsAreHumanToo/ARTEX-CC/traffic/rewrite"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -299,6 +301,9 @@ type Traffic struct {
 	// request still reaches the target, unrecorded, instead of being killed.
 	// The value is the time the mark expires. After that, interception is tried again.
 	pass sync.Map // hostname(string) -> time.Time
+	// pinned is the address each passthrough host:port is dialed to, chosen
+	// by reachable and kept for passthroughTTL.
+	pinned sync.Map // host:port(string) -> pinnedAddr
 	// upstream is the global egress proxy every captured request is forwarded
 	// through (nil = dial targets directly). Both the intercepted and the
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
@@ -322,6 +327,10 @@ type Traffic struct {
 	// anthropic is the Anthropic API stream (anthropic.go); nil keeps the
 	// default hosts out of the target store and writes nothing of them.
 	anthropic atomic.Pointer[anthropicStream]
+	// refusals are the destinations the proxy does not relay to (refuse.go).
+	refusals atomic.Pointer[Refusals]
+	// refusedAlerts limits the egress.proxy_refused alerts (refuse.go).
+	refusedAlerts refusalLimiter
 	// tunnels holds each passthrough CONNECT until its client connection
 	// closes: *mproxy.ClientConn -> *tunnel.
 	tunnels sync.Map
@@ -460,8 +469,12 @@ func Open(dir, addr string) (*Traffic, error) {
 	// can't intercept without breaking (see maybePassthrough). Those are tunneled
 	// transparently so the request still reaches the target instead of being killed.
 	p.SetShouldInterceptRule(func(req *http.Request) bool {
-		return !t.tunneling(hostOnly(req.Host))
+		return !t.passThrough(req)
 	})
+	if err := t.guardSeparateClient(p); err != nil {
+		db.Close()
+		return nil, err
+	}
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
 	t.sweeping.Go(t.sweepSnapshots) // stops on t.closed; Close waits for it
@@ -624,11 +637,122 @@ func (t *Traffic) SetProxyAuth(user, password string) {
 
 // authorizeClient admits loopback clients, and others that send the
 // configured Proxy-Authorization, alone or as the secret after a tag's MAC
-// (attribution.go). With tags required, every client also needs a valid tag.
-// go-mitmproxy answers a refusal with 407. The header is left for
+// (attribution.go), then refuses a CONNECT to a refused destination with
+// 403. With tags required, every client also needs a valid tag.
+// go-mitmproxy answers any other refusal with 407. The header is left for
 // sink.Requestheaders, which reads the tag and removes it before anything is
 // forwarded or recorded.
-func (t *Traffic) authorizeClient(_ http.ResponseWriter, req *http.Request) (bool, error) {
+func (t *Traffic) authorizeClient(w http.ResponseWriter, req *http.Request) (bool, error) {
+	if ok, err := t.authenticate(req); !ok {
+		return false, err
+	}
+	if req.Method != http.MethodConnect {
+		return true, nil
+	}
+	return t.admitConnect(w, req)
+}
+
+// admitConnect answers a CONNECT to a refused destination with 403, and one
+// it cannot resolve with 502. A tunnel passed through without interception
+// is not checked after its dial, so it is dialed to an address checked here:
+// the first that accepts a connection, in the order the name resolved to.
+func (t *Traffic) admitConnect(w http.ResponseWriter, req *http.Request) (bool, error) {
+	host, portStr := req.URL.Hostname(), req.URL.Port()
+	port, _ := strconv.Atoi(portStr)
+	why, addr, addrs, err := t.refusal(req.Context(), host, port)
+	if err != nil {
+		slog.Warn("recording proxy could not resolve a destination", "host", host, "err", err)
+		msg := unresolvedMessage(host, err)
+		http.Error(w, msg, http.StatusBadGateway)
+		return false, errors.New(msg)
+	}
+	if why != "" {
+		attr := t.readTag(req.Header).attribution()
+		attr.ClientAddr = hostOnly(req.RemoteAddr)
+		t.alertRefused(host, port, addr, why, attr)
+		msg := refusedMessage(host, port, why)
+		http.Error(w, msg, http.StatusForbidden)
+		return false, errors.New(msg)
+	}
+	if len(addrs) > 0 && net.ParseIP(host) == nil && t.upstream.Load() == nil && t.tunneling(host) {
+		req.URL.Host = net.JoinHostPort(t.pinAddr(req.Context(), req.Host, addrs, port).String(), portStr)
+	}
+	return true, nil
+}
+
+// passThrough reports whether a CONNECT is tunneled without interception.
+// Where the refusals apply, only a tunnel admitConnect pinned to a checked
+// address is, since the tunnel's dial is not checked: a host marked for
+// passthrough after admitConnect saw it is intercepted this time instead.
+func (t *Traffic) passThrough(req *http.Request) bool {
+	if !t.tunneling(hostOnly(req.Host)) {
+		return false
+	}
+	return t.refusals.Load() == nil || t.upstream.Load() != nil || net.ParseIP(req.URL.Hostname()) != nil
+}
+
+// reachableTimeout bounds each connection attempt reachable makes, and
+// maxReachableProbes how many addresses it tries.
+const (
+	reachableTimeout   = 5 * time.Second
+	maxReachableProbes = 4
+)
+
+type pinnedAddr struct {
+	addr  netip.Addr
+	until time.Time
+}
+
+// pinAddr is the address a passthrough tunnel to hostport is dialed to: the
+// one chosen within passthroughTTL while it is still among addrs, else the
+// one reachable picks after waiting on the host's pacing budget, since its
+// probes are connections to the target too.
+func (t *Traffic) pinAddr(ctx context.Context, hostport string, addrs []netip.Addr, port int) netip.Addr {
+	cached := func() (netip.Addr, bool) {
+		v, ok := t.pinned.Load(hostport)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		p := v.(pinnedAddr)
+		return p.addr, time.Now().Before(p.until) && slices.Contains(addrs, p.addr)
+	}
+	if a, ok := cached(); ok {
+		return a
+	}
+	if len(addrs) == 1 {
+		return addrs[0]
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, paceWaitMax)
+	_ = egress.Wait(waitCtx, connectPaceKey(hostport))
+	cancel()
+	if a, ok := cached(); ok {
+		return a
+	}
+	a := reachable(ctx, addrs[:min(len(addrs), maxReachableProbes)], port)
+	t.pinned.Store(hostport, pinnedAddr{addr: a, until: time.Now().Add(passthroughTTL)})
+	return a
+}
+
+// reachable is the first of addrs that accepts a TCP connection on port, or
+// the first of them when none does.
+func reachable(ctx context.Context, addrs []netip.Addr, port int) netip.Addr {
+	if len(addrs) == 1 {
+		return addrs[0]
+	}
+	d := net.Dialer{Timeout: reachableTimeout}
+	for _, a := range addrs {
+		if c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(a.String(), strconv.Itoa(port))); err == nil {
+			_ = c.Close()
+			return a
+		}
+	}
+	return addrs[0]
+}
+
+// authenticate admits loopback clients, and others that send the configured
+// Proxy-Authorization or a tag carrying it; with tags required, every client
+// also needs a valid tag.
+func (t *Traffic) authenticate(req *http.Request) (bool, error) {
 	tag := t.readTag(req.Header)
 	if !loopbackRemote(req.RemoteAddr) {
 		want := t.proxyAuth.Load()

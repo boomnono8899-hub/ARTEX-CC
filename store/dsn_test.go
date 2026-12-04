@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestRedactDSN(t *testing.T) {
 	for _, tt := range []struct {
@@ -33,5 +36,23 @@ func TestRedactDSN(t *testing.T) {
 				t.Errorf("RedactDSN(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDSNEndpoints(t *testing.T) {
+	for _, tc := range []struct {
+		dsn  string
+		want []string
+	}{
+		{"postgres://u:p@postgres:5432/db?sslmode=disable", []string{"postgres:5432"}},
+		{"postgres://u@db.example/db", []string{"db.example:5432"}},
+		{"postgres://u@a:5433,b:5434/db", []string{"a:5433", "b:5434"}},
+		{"host=/var/run/postgresql dbname=x", nil},
+		{"host=10.0.0.5 port=6000 dbname=x", []string{"10.0.0.5:6000"}},
+	} {
+		got, err := DSNEndpoints(tc.dsn)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("DSNEndpoints(%q) = %v, %v; want %v", tc.dsn, got, err, tc.want)
+		}
 	}
 }

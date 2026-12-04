@@ -591,6 +591,8 @@ func writeSOCKS5Reply(conn net.Conn, rep byte, bindAddr net.Addr) error {
 	return err
 }
 
+// dialTarget has no refusal check: serve does not start this listener, and
+// wiring it up needs Refusals.Control on its dialer first.
 func (s *socks5Server) dialTarget(host string, port int, targetAddr string) (net.Conn, byte) {
 	baseCtx := context.Background()
 	if s.cfg.BaseContext != nil {

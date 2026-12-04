@@ -34,7 +34,7 @@ func TestPreToolUseHook(t *testing.T) {
 	}
 	run := func(event, url string) (int, string) {
 		var stderr bytes.Buffer
-		code := runPreToolUseHook(strings.NewReader(event), &stderr, url, tokenFile, "conv-1")
+		code := runPreToolUseHook(strings.NewReader(event), &stderr, url, tokenFile)
 		return code, stderr.String()
 	}
 	bash := func(cmd string) string {
@@ -45,7 +45,7 @@ func TestPreToolUseHook(t *testing.T) {
 	if code, msg := run(`{"tool_name":"Bash","tool_input":{"command":"id"},"cwd":"/work/sub"}`, srv.URL); code != 0 || sent["cwd"] != "/work/sub" {
 		t.Errorf("cwd = %d %q, sent %v", code, msg, sent)
 	}
-	if code, msg := run(bash("nmap -sn 10.0.20.0/24"), srv.URL); code != 0 || sent["conversation"] != "conv-1" || sent["tool_name"] != "Bash" {
+	if code, msg := run(bash("nmap -sn 10.0.20.0/24"), srv.URL); code != 0 || sent["conversation"] != nil || sent["tool_name"] != "Bash" {
 		t.Errorf("allowed = %d %q, sent %v", code, msg, sent)
 	}
 	if code, msg := run(bash("nmap -sn 10.0.30.1"), srv.URL); code != 2 || !strings.Contains(msg, "10.0.30.1") {

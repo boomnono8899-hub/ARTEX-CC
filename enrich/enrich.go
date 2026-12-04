@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/egress"
@@ -166,6 +167,11 @@ func EnrichService(ctx context.Context, host string, port int, scheme string, in
 	return r, nil
 }
 
+// DialControl, when set, is the net.Dialer ControlContext every probe's
+// connection goes through, so a probe, which runs in the server and not as
+// an executor, cannot reach what is internal to it. Set it before probing.
+var DialControl func(ctx context.Context, network, address string, c syscall.RawConn) error
+
 var titleRE = regexp.MustCompile(`(?i)<title[^>]*>([^<]+)</title>`)
 
 func probeHTTP(ctx context.Context, host string, port int, scheme, parent string, inScope func(string) (bool, string), r *Result) {
@@ -178,7 +184,8 @@ func probeHTTP(ctx context.Context, host string, port int, scheme, parent string
 	transport := &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		DialContext: (&net.Dialer{
-			Timeout: 5 * time.Second,
+			Timeout:        5 * time.Second,
+			ControlContext: DialControl,
 		}).DialContext,
 		TLSHandshakeTimeout: 5 * time.Second,
 	}
@@ -268,7 +275,7 @@ func probeTLS(ctx context.Context, host string, port int, parent string, r *Resu
 			InsecureSkipVerify: true,
 			ServerName:         host,
 		},
-		NetDialer: &net.Dialer{Timeout: 5 * time.Second},
+		NetDialer: &net.Dialer{Timeout: 5 * time.Second, ControlContext: DialControl},
 	}
 
 	conn, err := dialer.DialContext(ctx, "tcp", fmt.Sprintf("%s:%d", host, port))

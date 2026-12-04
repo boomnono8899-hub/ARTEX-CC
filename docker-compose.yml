@@ -3,14 +3,19 @@ name: artex-cc
 services:
   postgres:
     image: postgres:16-alpine
+    # Generates the database password on first start, unless .env sets
+    # POSTGRES_PASSWORD, and keeps it in the secrets volume; see the script.
+    entrypoint: ["sh", "/usr/local/bin/artex-postgres-entrypoint.sh"]
     # Checkpoint lines otherwise bury the artex startup banner.
     command: ["postgres", "-c", "log_checkpoints=off"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-ccartex}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ccartex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: ${POSTGRES_DB:-ccartex}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - secrets:/run/artex-secrets
+      - ./docker/postgres-entrypoint.sh:/usr/local/bin/artex-postgres-entrypoint.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ccartex} -d ${POSTGRES_DB:-ccartex}"]
       interval: 5s
@@ -40,8 +45,11 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      # Set ARTEX_PG on the host to point at an external database
-      ARTEX_PG: ${ARTEX_PG:-postgres://${POSTGRES_USER:-ccartex}:${POSTGRES_PASSWORD:-ccartex}@postgres:5432/${POSTGRES_DB:-ccartex}?sslmode=disable}
+      # Set ARTEX_PG on the host to point at an external database. The
+      # default names no password: ARTEX reads it from the pgpass file the
+      # postgres service writes, which applies to postgres:5432 only.
+      ARTEX_PG: ${ARTEX_PG:-postgres://${POSTGRES_USER:-ccartex}@postgres:5432/${POSTGRES_DB:-ccartex}?sslmode=disable}
+      PGPASSFILE: /run/artex-secrets/pgpass
       ARTEX_GOAL: ${ARTEX_GOAL:-Pentest engagement}
       ARTEX_PUBLIC_URL: http://localhost:${ARTEX_WEB_PORT:-9400}
       ARTEX_PUBLIC_PROXY: localhost:${ARTEX_PROXY_PORT:-8788}
@@ -86,9 +94,11 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - data:/app/data
+      - secrets:/run/artex-secrets:ro
       - ${HOME}/.claude:/root/.claude
     restart: unless-stopped
 
 volumes:
   pgdata:
   data:
+  secrets:

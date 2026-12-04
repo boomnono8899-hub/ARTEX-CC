@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -105,16 +107,16 @@ func ResolveShell(getenv func(string) string, euid int) (ShellConfig, string, er
 }
 
 const (
-	scopeTokenFile  = "runner-scope-token"
+	hookTokenDir    = "runner-hooks"
+	oldHookToken    = "runner-scope-token"
 	execIDsFile     = "exec-ids.json"
 	scopeTokenHdr   = "X-Artex-Runner-Token"
 	maxScopeTargets = 64
 )
 
-// SetShell turns on the Bash tool for the runner's conversations. It writes
-// the scope hook's token, which only answers scope questions and so may be
-// readable by every executor. Each conversation gets its own wrapper for
-// Claude Code to run every Bash command and hook through when it starts.
+// SetShell turns on the Bash tool for the runner's conversations. Each
+// conversation gets its own wrapper for Claude Code to run every Bash
+// command and hook through when it starts.
 func (r *Runner) SetShell(cfg ShellConfig) error {
 	if !cfg.Enabled {
 		r.shell = ShellConfig{}
@@ -133,7 +135,7 @@ func (r *Runner) SetShell(cfg ShellConfig) error {
 		}
 	}
 	if cfg.Drop {
-		if err := r.prepareDrop(r.scopeTokenPath); err != nil {
+		if err := r.prepareDrop(); err != nil {
 			return err
 		}
 	}
@@ -159,9 +161,10 @@ func (r *Runner) shellEnvPath(id string) string {
 }
 
 // Forget removes what the runner keeps for conversation id outside its
-// workspace once the conversation is deleted: its shell wrapper and env file.
+// workspace once the conversation is deleted: its shell wrapper, env file
+// and hook token.
 func (r *Runner) Forget(id string) {
-	for _, p := range []string{r.shellScriptPath(id), r.shellEnvPath(id)} {
+	for _, p := range []string{r.shellScriptPath(id), r.shellEnvPath(id), r.hookTokenPath(id)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec // id is a UUID-validated conversation id
 			slog.Warn("removing a deleted conversation's shell file", "path", p, "err", err)
 		}
@@ -236,36 +239,76 @@ func (r *Runner) agentEnv(id string) []string {
 }
 
 // SetHooks gives every conversation a PreToolUse hook on all tools that asks
-// url, the server's /runner/pretooluse endpoint, whether a call may run. It
-// writes the token the hook sends, which only gets such answers, so it may
-// be readable by the executor.
+// url, the server's /runner/pretooluse endpoint, whether a call may run.
+// Claude Code runs the hook through the shell prefix, so with Drop it runs
+// as the conversation's executor. Each conversation's hook sends a token of
+// its own, which names the conversation the server answers for, in a file
+// only that executor can read.
 func (r *Runner) SetHooks(url string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate the artex-cc binary: %w", err)
 	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	token := hex.EncodeToString(buf)
-	tokenPath := filepath.Join(r.dataDir, scopeTokenFile)
-	if err := os.WriteFile(tokenPath, []byte(token), 0o600); err != nil {
+	dir := filepath.Join(r.dataDir, hookTokenDir)
+	if err := os.MkdirAll(dir, 0o711); err != nil { //nolint:gosec // traverse only, to each executor's own token
 		return err
 	}
-	r.shellExe, r.scopeToken, r.scopeTokenPath, r.hookURL = exe, token, tokenPath, url
+	if err := os.Chmod(dir, 0o711); err != nil { //nolint:gosec // traverse only, to each executor's own token
+		return err
+	}
+	if err := os.Remove(filepath.Join(r.dataDir, oldHookToken)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	r.shellExe, r.hookKey, r.hookURL = exe, key, url
 	return nil
 }
 
-func (r *Runner) prepareDrop(tokenPath string) error {
-	if err := os.Chown(tokenPath, 0, 0); err != nil {
+// HookToken is the token conversation id's hook sends, empty without hooks.
+func (r *Runner) HookToken(id string) string {
+	if r.hookKey == nil {
+		return ""
+	}
+	m := hmac.New(sha256.New, r.hookKey)
+	m.Write([]byte(id))
+	return id + "." + hex.EncodeToString(m.Sum(nil))
+}
+
+// hookConversation is the conversation token was issued to.
+func (r *Runner) hookConversation(token string) (string, bool) {
+	i := strings.LastIndexByte(token, '.')
+	if r.hookKey == nil || i < 0 {
+		return "", false
+	}
+	id := token[:i]
+	return id, hmac.Equal([]byte(token), []byte(r.HookToken(id)))
+}
+
+func (r *Runner) hookTokenPath(id string) string {
+	return filepath.Join(r.dataDir, hookTokenDir, id)
+}
+
+// writeHookToken writes conversation id's hook token where its hook reads
+// it: with Drop, readable by the conversation's executor gid alone.
+func (r *Runner) writeHookToken(id string) error {
+	path := r.hookTokenPath(id)
+	if err := os.WriteFile(path, []byte(r.HookToken(id)), 0o600); err != nil { //nolint:gosec // id is a UUID-validated conversation id
 		return err
 	}
-	// Each conversation's executor has a gid of its own, so the token is
-	// world-readable.
-	if err := os.Chmod(tokenPath, 0o644); err != nil { //nolint:gosec // the token only answers scope questions
+	if !r.shell.Drop {
+		return nil
+	}
+	_, gid := r.execIDsOf(id)
+	if err := os.Chown(path, 0, gid); err != nil { //nolint:gosec // id is a UUID-validated conversation id
 		return err
 	}
+	return os.Chmod(path, 0o440) //nolint:gosec // id is a UUID-validated conversation id
+}
+
+func (r *Runner) prepareDrop() error {
 	// The executor needs to reach its own workspace below chat-workspaces,
 	// not list the others.
 	ws := filepath.Join(r.dataDir, chatWorkspacesDir)
@@ -273,11 +316,6 @@ func (r *Runner) prepareDrop(tokenPath string) error {
 		return err
 	}
 	return os.Chmod(ws, 0o711) //nolint:gosec // traverse only
-}
-
-// ScopeToken is the token the runner hook sends, empty without hooks.
-func (r *Runner) ScopeToken() string {
-	return r.scopeToken
 }
 
 // shellArgs and shellEnv are what Start adds for the Bash tool.
@@ -308,8 +346,7 @@ func (r *Runner) shellHooks(id string) map[string]any {
 	cmd := strings.Join([]string{
 		shellQuote(r.shellExe), "hook", "pre-tool-use",
 		"--url", shellQuote(r.hookURL),
-		"--token-file", shellQuote(r.scopeTokenPath),
-		"--conversation", shellQuote(id),
+		"--token-file", shellQuote(r.hookTokenPath(id)),
 	}, " ")
 	return map[string]any{
 		"PreToolUse": []any{map[string]any{

@@ -63,16 +63,15 @@ type Runner struct {
 	onAlert   func(Alert)
 	wrapup    *runnerWrapup
 
-	shell          ShellConfig
-	userConfig     bool
-	shellExe       string
-	proxy          RunnerProxy
-	execMu         sync.Mutex
-	execIDs        *execIDTable
-	scopeToken     string
-	scopeTokenPath string
-	hookURL        string
-	now            func() time.Time
+	shell      ShellConfig
+	userConfig bool
+	shellExe   string
+	proxy      RunnerProxy
+	execMu     sync.Mutex
+	execIDs    *execIDTable
+	hookKey    []byte
+	hookURL    string
+	now        func() time.Time
 	// shuttingDown makes Start refuse once StopAll begins.
 	shuttingDown atomic.Bool
 }
@@ -204,6 +203,9 @@ func (r *Runner) writeWorkspaceSettings(id string) (string, error) {
 		return "", err
 	}
 	if hooks := r.shellHooks(id); hooks != nil {
+		if err := r.writeHookToken(id); err != nil {
+			return "", err
+		}
 		var settings map[string]any
 		if err := json.Unmarshal([]byte(data), &settings); err != nil {
 			return "", err

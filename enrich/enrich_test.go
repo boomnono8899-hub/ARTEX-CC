@@ -2,12 +2,14 @@ package enrich
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -191,5 +193,32 @@ func TestEnrichServiceRedirectScope(t *testing.T) {
 				t.Errorf("missing fact %q; got %v", tc.want, r.Facts)
 			}
 		})
+	}
+}
+
+func TestEnrichServiceDialControl(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Server", "internal")
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+	defer func() { DialControl = nil }()
+	var dialed []string
+	DialControl = func(_ context.Context, _, address string, _ syscall.RawConn) error {
+		dialed = append(dialed, address)
+		return errors.New("refused")
+	}
+	r, err := EnrichService(context.Background(), u.Hostname(), port, "http", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.Facts {
+		if strings.Contains(f.Text, "internal") {
+			t.Fatalf("the probe reached a refused address: %v", r.Facts)
+		}
+	}
+	if len(dialed) == 0 || dialed[0] != u.Host {
+		t.Errorf("DialControl saw %v, want %s", dialed, u.Host)
 	}
 }

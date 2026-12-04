@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -30,6 +31,7 @@ import (
 	"github.com/SREsAreHumanToo/ARTEX-CC/audit"
 	"github.com/SREsAreHumanToo/ARTEX-CC/config"
 	"github.com/SREsAreHumanToo/ARTEX-CC/egress"
+	"github.com/SREsAreHumanToo/ARTEX-CC/enrich"
 	"github.com/SREsAreHumanToo/ARTEX-CC/evidence"
 	"github.com/SREsAreHumanToo/ARTEX-CC/identity"
 	"github.com/SREsAreHumanToo/ARTEX-CC/mcpserver"
@@ -242,8 +244,9 @@ func checkAllowedHost(h string) error {
 
 // webAuthReason returns why the web UI requires a password login, or "" when
 // it does not. Allowed hosts force it because the UI is reachable through the
-// proxy even though the listener is loopback.
-func webAuthReason(authFlag bool, listen string, allowed []string) string {
+// proxy even though the listener is loopback, and executors because they
+// reach loopback too.
+func webAuthReason(authFlag bool, listen string, allowed []string, executors bool) string {
 	switch {
 	case authFlag:
 		return "--auth or ARTEX_AUTH set"
@@ -251,12 +254,13 @@ func webAuthReason(authFlag bool, listen string, allowed []string) string {
 		return "non-loopback listener"
 	case len(allowed) > 0:
 		return "allowed hosts set, so the web UI is reachable through a reverse proxy"
+	case executors:
+		return "agents' commands run on this host, as executor users or with the chat shell on, and can reach the loopback listener"
 	}
 	return ""
 }
 
-func webAPIOptions(dataDir string, authFlag bool, listen string, hosts []string, toolList []tools.Tool, claudeBin string) []api.Option {
-	authReason := webAuthReason(authFlag, listen, hosts)
+func webAPIOptions(dataDir, authReason string, hosts []string, toolList []tools.Tool, claudeBin string) []api.Option {
 	if authReason != "" {
 		slog.Info("web UI password login required", "reason", authReason)
 	}
@@ -294,7 +298,7 @@ func setupURL(listen string) string {
 // without --web, or "" when none is needed. Only literal loopback addresses
 // may run without one; other hostnames are not resolved and count as exposed.
 // Allowed hosts count as exposed too, since a reverse proxy publishes /mcp.
-func mcpListenToken(addr, token string, allowed []string) (string, error) {
+func mcpListenToken(addr, token string, allowed []string, executors bool) (string, error) {
 	token = strings.TrimSpace(token)
 	if token != "" {
 		return token, nil
@@ -304,6 +308,9 @@ func mcpListenToken(addr, token string, allowed []string) (string, error) {
 	}
 	if len(allowed) > 0 {
 		return "", fmt.Errorf("--allowed-host (or ARTEX_ALLOWED_HOSTS) is set, so /mcp is reachable through a reverse proxy and needs a bearer token: set ARTEX_MCP_TOKEN (for example ARTEX_MCP_TOKEN=$(openssl rand -hex 32)) and send it as \"Authorization: Bearer <token>\"")
+	}
+	if executors {
+		return "", fmt.Errorf("serve runs as root on Linux, so capture_command_output runs commands on this host as executor users, who can reach /mcp on loopback: set ARTEX_MCP_TOKEN (for example ARTEX_MCP_TOKEN=$(openssl rand -hex 32)) and send it as \"Authorization: Bearer <token>\", or use --stdio")
 	}
 	return "", nil
 }
@@ -468,10 +475,22 @@ func cmdServe(args []string) {
 		os.Exit(1)
 	}
 
+	shellCfg, _, err := api.ResolveShell(os.Getenv, os.Geteuid())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: invalid executor or chat shell setting:", err)
+		os.Exit(1)
+	}
+	execCfg, err := evidenceExecConfig()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: invalid executor setting:", err)
+		os.Exit(1)
+	}
+	webAuth := webAuthReason(*authFlag || envEnabled("ARTEX_AUTH"), *listen, hosts, execCfg.Drop || shellCfg.Enabled)
+
 	var listenToken string
 	if !*stdio && !*webUI {
 		var err error
-		listenToken, err = mcpListenToken(*listen, os.Getenv("ARTEX_MCP_TOKEN"), hosts)
+		listenToken, err = mcpListenToken(*listen, os.Getenv("ARTEX_MCP_TOKEN"), hosts, execCfg.Drop)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			os.Exit(1)
@@ -601,7 +620,6 @@ func cmdServe(args []string) {
 	tools.RegisterAll(reg, s, engCfg.TaskID, engCfg.ExplorationID)
 
 	evStore := evidence.NewStore(*dataDir)
-	execCfg := evidenceExecConfig()
 	if execCfg.Drop {
 		if err := tools.ClaimExecUID(execCfg.UID); err != nil {
 			slog.Error("capture_command_output cannot use the base executor uid", "err", err)
@@ -618,6 +636,11 @@ func cmdServe(args []string) {
 	// Read ARTEX_NOISE_PROFILE at startup, so an unknown name is reported now
 	// rather than on the first request to a target.
 	egress.Current()
+
+	refusals := internalRefusals(dsn, []string{*listen}, func(ctx context.Context) ([]tools.ScopeRule, error) {
+		return s.ListScopeRules(ctx, engCfg.TaskID)
+	})
+	enrich.DialControl = refusals.Control
 
 	var t *traffic.Traffic
 	var proxyFailed atomic.Bool
@@ -663,6 +686,8 @@ func cmdServe(args []string) {
 			slog.Error("failed to open the anthropic traffic store", "err", err)
 			os.Exit(1)
 		}
+		refusals.OwnPorts = append(refusals.OwnPorts, listenPorts(t.Addr())...)
+		t.SetRefusals(refusals)
 		absData, err := filepath.Abs(*dataDir)
 		if err == nil {
 			execCfg.Env, err = tools.ProxyEnv(absData, t.InternalProxyAddr(traffic.TagExec), t.CACertPath())
@@ -733,7 +758,7 @@ func cmdServe(args []string) {
 	var webIdentity *identity.Signer
 	var setupToken string
 	if *webUI {
-		apiOpts := webAPIOptions(*dataDir, *authFlag || envEnabled("ARTEX_AUTH"), *listen, hosts, reg.Tools(), *claudeBin)
+		apiOpts := webAPIOptions(*dataDir, webAuth, hosts, reg.Tools(), *claudeBin)
 		if secureCookie != nil {
 			apiOpts = append(apiOpts, api.WithCookieSecure(*secureCookie))
 		}
@@ -786,7 +811,12 @@ func cmdServe(args []string) {
 		proxyListen = t.Addr()
 	}
 	var egressFailed atomic.Bool
-	removeEgress, err := setupExecEgress(ctx, execCfg, proxyListen, func(ctx context.Context) ([]tools.ScopeRule, error) {
+	serveListen := *listen
+	if *stdio {
+		serveListen = ""
+	}
+	dbEndpoints, _ := store.DSNEndpoints(dsn)
+	removeEgress, err := setupExecEgress(ctx, execCfg, proxyListen, serveListen, dbEndpoints, func(ctx context.Context) ([]tools.ScopeRule, error) {
 		return s.ListScopeRules(ctx, engCfg.TaskID)
 	}, auditLog, func() {
 		egressFailed.Store(true)
@@ -867,7 +897,7 @@ func cmdServe(args []string) {
 		// Written to stderr directly so the setup token stays out of the /api/logs buffer.
 		printWebInfo(os.Stderr, webInfo{
 			URL:          publicURL(*listen),
-			AuthRequired: webAuthReason(*authFlag || envEnabled("ARTEX_AUTH"), *listen, hosts) != "",
+			AuthRequired: webAuth != "",
 			PasswordSet:  passwordSet,
 			SetupToken:   setupToken,
 			DataDir:      *dataDir,
@@ -1325,13 +1355,70 @@ func cmdVersion(args []string) {
 // reads. When the server runs as root on Linux, whether or not chat agents
 // have a shell, the command drops to the base executor uid (offset 0, which
 // no conversation ever gets), so it cannot reach the data directory or
-// another conversation's workspace.
-func evidenceExecConfig() tools.ExecConfig {
+// another conversation's workspace. An invalid setting is an error rather
+// than no drop, which would run the command as root.
+func evidenceExecConfig() (tools.ExecConfig, error) {
 	cfg, _, err := api.ResolveShell(os.Getenv, os.Geteuid())
-	if err != nil || runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return tools.ExecConfig{}
+	if err != nil {
+		return tools.ExecConfig{}, err
 	}
-	return tools.ExecConfig{Drop: true, UID: cfg.UID, GID: cfg.GID}
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
+		return tools.ExecConfig{}, nil
+	}
+	return tools.ExecConfig{Drop: true, UID: cfg.UID, GID: cfg.GID}, nil
+}
+
+// dbHosts are the hosts of the database endpoints, each host:port.
+func dbHosts(endpoints []string) []string {
+	var out []string
+	for _, ep := range endpoints {
+		if h, _, err := net.SplitHostPort(ep); err == nil {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// internalRefusals is what the recording proxy and the enrichment probes
+// refuse: the database dsn names, this server's listen ports on its own
+// addresses, and link-local and cloud metadata addresses outside the
+// scope's IP and CIDR rules.
+func internalRefusals(dsn string, listen []string, scope func(context.Context) ([]tools.ScopeRule, error)) *traffic.Refusals {
+	r := &traffic.Refusals{InScope: func(ctx context.Context, a netip.Addr) bool {
+		rules, err := scope(ctx)
+		return err == nil && api.InIPScope(rules, a)
+	}}
+	db, err := store.DSNEndpoints(dsn)
+	if err != nil {
+		slog.Warn("cannot tell the database's address from ARTEX_PG, so the recording proxy and the enrichment probes do not refuse it", "err", err)
+	}
+	r.Database = db
+	r.OwnPorts = listenPorts(listen...)
+	return r
+}
+
+// closablePorts is ports and those of listen, less the port proxyListen
+// names, which executors must keep reaching.
+func closablePorts(ports []uint16, proxyListen string, listen ...string) []uint16 {
+	for _, p := range listenPorts(listen...) {
+		if p > 0 && p <= math.MaxUint16 {
+			ports = append(ports, uint16(p))
+		}
+	}
+	proxy := listenPorts(proxyListen)
+	return slices.DeleteFunc(slices.Clone(ports), func(p uint16) bool { return slices.Contains(proxy, int(p)) })
+}
+
+func listenPorts(addrs ...string) []int {
+	var ports []int
+	for _, l := range addrs {
+		if _, p, err := net.SplitHostPort(l); err == nil {
+			if n, err := strconv.Atoi(p); err == nil {
+				ports = append(ports, n)
+			}
+		}
+	}
+	return ports
 }
 
 // setupRunnerShell gives chat conversations the Bash tool per
@@ -1401,8 +1488,13 @@ var canLimitExecCaps = tools.CanLimitExecCaps
 // chat agents' Bash commands and capture_command_output, per
 // ARTEX_EXEC_EGRESS and returns what lifts the restriction, nil when there
 // is none. proxyListen is where the recording proxy listens, empty when it
-// is off. Where the restriction was asked for but cannot apply, it fails
-// rather than let executors out unrestricted. Without CAP_SETPCAP the
+// is off, serveListen where serve's own HTTP listener does, empty with
+// --stdio, and db the database's host:port endpoints. A domain rule never
+// opens the database's hosts to executors, and the chain rejects their
+// connections to the database's port on the host's own addresses when it
+// runs on this host, and the base executor's to serve's port. Where the
+// restriction was asked for but cannot apply, it fails rather than let
+// executors out unrestricted. Without CAP_SETPCAP the
 // executors keep the server's capability bounding set, which would let a
 // setuid or file-capability program hand one of them CAP_NET_ADMIN and
 // undo the restriction, so that fails too; with the mode off it is only
@@ -1416,7 +1508,7 @@ var canLimitExecCaps = tools.CanLimitExecCaps
 // that, the firewall stays installed and what lifts it reports false.
 // Reading the scope runs apart from
 // the checks, so a stalled database or resolver never delays them.
-func setupExecEgress(ctx context.Context, ec tools.ExecConfig, proxyListen string, scope func(context.Context) ([]tools.ScopeRule, error), auditor tools.AuditEmitter, failClosed func()) (func() bool, error) {
+func setupExecEgress(ctx context.Context, ec tools.ExecConfig, proxyListen, serveListen string, db []string, scope func(context.Context) ([]tools.ScopeRule, error), auditor tools.AuditEmitter, failClosed func()) (func() bool, error) {
 	mode, err := api.ResolveEgress(os.Getenv)
 	if err != nil {
 		return nil, err
@@ -1447,7 +1539,14 @@ func setupExecEgress(ctx context.Context, ec tools.ExecConfig, proxyListen strin
 	}
 	resolv, _ := os.ReadFile("/etc/resolv.conf")
 	fw := api.NewExecFirewall(ec.UID, api.Nameservers(resolv), proxies)
+	dbPorts, err := api.LocalPorts(ctx, db, lookup)
+	if err != nil {
+		slog.Error("cannot tell whether the database runs on this host, so the executor chain does not close its port: if it does, executors can connect to it directly through loopback or the host's own addresses", "err", err)
+	}
+	serveOn6 := serveListen != "" && api.ListensOnLoopback6(ctx, serveListen, lookup)
+	fw.CloseLocalPorts(closablePorts(dbPorts, proxyListen), closablePorts(nil, proxyListen, serveListen), serveOn6)
 	pins := api.NewScopeEgress(pin, api.EgressMoveAlert(auditor))
+	pins.SetInternal(dbHosts(db), api.EgressInternalAlert(auditor))
 	scopeEgress := func(ctx context.Context) ([]netip.Prefix, error) {
 		sctx, cancel := context.WithTimeout(ctx, execEgressScopeTimeout)
 		defer cancel()

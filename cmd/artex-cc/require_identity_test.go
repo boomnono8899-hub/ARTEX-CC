@@ -172,19 +172,21 @@ func TestAllowedHostsSetting(t *testing.T) {
 
 func TestWebAuthReason(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		flag    bool
-		listen  string
-		allowed []string
-		want    string
+		name      string
+		flag      bool
+		listen    string
+		allowed   []string
+		executors bool
+		want      string
 	}{
 		{name: "loopback default", listen: "localhost:9400"},
+		{name: "executors force it", listen: "localhost:9400", executors: true, want: "executor users"},
 		{name: "flag", flag: true, listen: "localhost:9400", want: "--auth"},
 		{name: "non-loopback", listen: ":9400", want: "non-loopback"},
 		{name: "allowed hosts force it", listen: "localhost:9400", allowed: []string{"artex.example.com"}, want: "reverse proxy"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := webAuthReason(tt.flag, tt.listen, tt.allowed)
+			got := webAuthReason(tt.flag, tt.listen, tt.allowed, tt.executors)
 			if (tt.want == "") != (got == "") || !strings.Contains(got, tt.want) {
 				t.Fatalf("= %q, want containing %q", got, tt.want)
 			}
@@ -193,7 +195,8 @@ func TestWebAuthReason(t *testing.T) {
 }
 
 func TestWebAPIOptionsAllowedHosts(t *testing.T) {
-	opts := webAPIOptions(t.TempDir(), false, "localhost:9400", []string{"artex.example.com"}, nil, "")
+	hosts := []string{"artex.example.com"}
+	opts := webAPIOptions(t.TempDir(), webAuthReason(false, "localhost:9400", hosts, false), hosts, nil, "")
 	h := api.New(nil, nil, 1, 1, opts...).Handler()
 
 	w := httptest.NewRecorder()

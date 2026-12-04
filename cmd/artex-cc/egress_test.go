@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +35,7 @@ func TestSetupExecEgressRefusesWhatItCannotConfine(t *testing.T) {
 		t.Run(tc.mode+"/"+tc.pin, func(t *testing.T) {
 			t.Setenv("ARTEX_EXEC_EGRESS", tc.mode)
 			t.Setenv("ARTEX_EXEC_EGRESS_PIN", tc.pin)
-			remove, err := setupExecEgress(context.Background(), tc.ec, tc.proxy, noScope, nil, nil)
+			remove, err := setupExecEgress(context.Background(), tc.ec, tc.proxy, "", nil, noScope, nil, nil)
 			if remove != nil {
 				t.Fatal("expected no firewall")
 			}
@@ -59,12 +60,12 @@ func TestSetupExecEgressWithoutSetpcap(t *testing.T) {
 	t.Cleanup(func() { canLimitExecCaps = orig })
 
 	t.Setenv("ARTEX_EXEC_EGRESS", "off")
-	if remove, err := setupExecEgress(context.Background(), dropped, "127.0.0.1:8788", noScope, nil, nil); remove != nil || err != nil {
+	if remove, err := setupExecEgress(context.Background(), dropped, "127.0.0.1:8788", "", nil, noScope, nil, nil); remove != nil || err != nil {
 		t.Fatalf("mode off without CAP_SETPCAP: %v", err)
 	}
 	for _, mode := range []string{"proxy", "scope"} {
 		t.Setenv("ARTEX_EXEC_EGRESS", mode)
-		remove, err := setupExecEgress(context.Background(), dropped, "127.0.0.1:8788", noScope, nil, nil)
+		remove, err := setupExecEgress(context.Background(), dropped, "127.0.0.1:8788", "", nil, noScope, nil, nil)
 		if remove != nil || err == nil || !strings.Contains(err.Error(), "CAP_SETPCAP") {
 			t.Errorf("%s without CAP_SETPCAP: err = %v", mode, err)
 		}
@@ -222,6 +223,50 @@ func TestExecEgressOn(t *testing.T) {
 		t.Setenv("ARTEX_EXEC_EGRESS", mode)
 		if got := execEgressOn(); got != want {
 			t.Errorf("ARTEX_EXEC_EGRESS=%q: execEgressOn = %v, want %v", mode, got, want)
+		}
+	}
+}
+
+func TestEvidenceExecConfigRefusesInvalidSettings(t *testing.T) {
+	for _, kv := range [][2]string{{"ARTEX_EXEC_UID", "root"}, {"ARTEX_EXEC_ACCOUNTS", "maybe"}, {"ARTEX_CHAT_SHELL", "sometimes"}} {
+		t.Run(kv[0], func(t *testing.T) {
+			t.Setenv(kv[0], kv[1])
+			if ec, err := evidenceExecConfig(); err == nil {
+				t.Fatalf("evidenceExecConfig() = %+v, nil; want an error", ec)
+			}
+		})
+	}
+}
+
+func TestInternalRefusals(t *testing.T) {
+	scope := func(context.Context) ([]tools.ScopeRule, error) {
+		return []tools.ScopeRule{{Kind: "cidr", Value: "169.254.10.0/24"}, {Kind: "domain", Value: "169.254.20.1"}, {Kind: "root_domain", Value: "example.com"}}, nil
+	}
+	r := internalRefusals("postgres://u:p@postgres:5432/db?sslmode=disable", []string{"localhost:9400", "0.0.0.0:8788"}, scope)
+	if !slices.Equal(r.Database, []string{"postgres:5432"}) || !slices.Equal(r.OwnPorts, []int{9400, 8788}) {
+		t.Errorf("database %v, own ports %v", r.Database, r.OwnPorts)
+	}
+	for addr, want := range map[string]bool{"169.254.10.7": true, "169.254.20.1": true, "169.254.169.254": false} {
+		if got := r.InScope(context.Background(), netip.MustParseAddr(addr)); got != want {
+			t.Errorf("InScope(%s) = %v, want %v", addr, got, want)
+		}
+	}
+}
+
+func TestClosablePorts(t *testing.T) {
+	for _, tc := range []struct {
+		ports  []uint16
+		proxy  string
+		listen []string
+		want   []uint16
+	}{
+		{[]uint16{5432}, "127.0.0.1:8788", nil, []uint16{5432}},
+		{nil, "127.0.0.1:8788", []string{"localhost:9400"}, []uint16{9400}},
+		{nil, "127.0.0.1:8788", []string{""}, nil},
+		{[]uint16{8788, 5432}, ":8788", []string{"0.0.0.0:8788"}, []uint16{5432}},
+	} {
+		if got := closablePorts(tc.ports, tc.proxy, tc.listen...); !slices.Equal(got, tc.want) {
+			t.Errorf("closablePorts(%v, %q, %q) = %v, want %v", tc.ports, tc.proxy, tc.listen, got, tc.want)
 		}
 	}
 }
