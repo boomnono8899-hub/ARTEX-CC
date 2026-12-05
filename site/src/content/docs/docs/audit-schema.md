@@ -7,7 +7,7 @@ The [audit log](/docs/configuration/#audit-log) is a contract for dashboards, SI
 
 ## Records
 
-Each line of `target.jsonl`, `agent.jsonl` and `anthropic.jsonl` is one flat JSON object with dotted keys: an OpenTelemetry log record whose own fields use their log data model names and whose other keys are attributes. Names follow OpenTelemetry semantic conventions, Claude Code's own names where ARTEX records the same thing (`session.id`, `agent_id`, `parent_agent_id`), and `artex.*` for fields only ARTEX has. A key is never used with two types.
+Each line of `target.jsonl`, `agent.jsonl` and `anthropic.jsonl` is one flat JSON object with dotted keys: an OpenTelemetry log record whose own fields use their log data model names and whose other keys are attributes. Names follow OpenTelemetry semantic conventions, Claude Code's own names where ARTEX records the same thing (`session.id`), and `artex.*` for fields only ARTEX has. A key is never used with two types.
 
 Every record carries these fields:
 
@@ -33,16 +33,22 @@ Attribution fields come in pairs, `artex.attribution.<field>_source` (where the 
 
 | Event | Stream | Always present | Often present |
 |-------|--------|----------------|---------------|
-| `artex.http` | `target` | `http.request.method`, `http.response.status_code`, `artex.exchange_id` | `url.full`, `url.scheme`, `url.template`, `server.address`, `server.port`, `artex.registered_domain`, `http.request.body.size`, `http.response.body.size`, `user_agent.original`, `artex.duration_ns`, `error.type` |
-| `artex.tunnel` | `target` | `server.address`, `artex.tunnel.reason` | `server.port`, `artex.registered_domain`, `artex.duration_ns`, `error.type` |
-| `artex.tool_call` | `agent` | `gen_ai.operation.name` (`execute_tool`), `gen_ai.tool.name`, `artex.tool.mutating`, `artex.duration_ns` | `gen_ai.tool.call.id`, `artex.tool.args_hmac`, `artex.task_id`, `artex.exploration_id`, `artex.intent_id`, `artex.identity`, `session.id`, `mcp.session.id`, `error.type` |
-| `artex.model_request` | `anthropic` | `gen_ai.provider.name`, `http.request.method`, `server.address`, `artex.exchange_id` | `gen_ai.operation.name` (`chat`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.usage.*`, `artex.time_to_first_token_ns`, `artex.prompt.hmac`, `artex.anthropic.request_id`, `http.response.status_code`, `error.type` |
-| `artex.alert` | any | `security_rule.name`, `security_rule.description`, `security_rule.category`, `artex.alert.severity` | `artex.alert.count`, `artex.alert.first_seen`, `artex.alert.last_seen`, `artex.identity`, `artex.registered_domain`, `artex.subject_event_id`, `artex.exchange_id`, `artex.alert.correlation`, `artex.alert.related_event_ids`, and the detector's own fields, see below |
+| `artex.http` | `target` | `http.request.method`, `http.response.status_code`, `artex.exchange_id` | `url.full`, `url.scheme`, `url.template`, `server.address`, `server.port`, `artex.registered_domain`, `http.request.body.size`, `http.response.body.size`, `user_agent.original`, `artex.duration_ns`, `client.address`, `artex.attribution.client_address_source`, `artex.attribution.client_address_trust`, `artex.attribution.identity_trust`, `artex.identity`, `artex.attribution.identity_source`, `error.type` |
+| `artex.tunnel` | `target` (`anthropic` for Anthropic hosts) | `server.address`, `artex.tunnel.reason` | `server.port`, `artex.registered_domain`, `artex.duration_ns`, `client.address`, `artex.attribution.client_address_source`, `artex.attribution.client_address_trust`, `artex.attribution.identity_trust`, `artex.identity`, `artex.attribution.identity_source`, `error.type` |
+| `artex.tool_call` | `agent` | `gen_ai.operation.name` (`execute_tool`), `gen_ai.tool.name`, `artex.tool.mutating`, `artex.duration_ns` | `gen_ai.tool.call.id`, `artex.tool.args_hmac`, `artex.task_id`, `artex.exploration_id`, `artex.intent_id`, `artex.identity`, `artex.attribution.identity_source`, `artex.attribution.identity_trust`, `session.id`, `artex.attribution.session_id_source`, `artex.attribution.session_id_trust`, `mcp.session.id`, `error.type` |
+| `artex.model_request` | `anthropic` | `gen_ai.provider.name`, `http.request.method`, `server.address`, `artex.exchange_id` | `gen_ai.operation.name` (`chat`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.usage.*`, `artex.time_to_first_token_ns`, `artex.prompt.hmac`, `artex.anthropic.request_id`, `http.response.status_code`, `server.port`, `artex.registered_domain`, `url.full`, `url.scheme`, `url.template`, `http.request.body.size`, `http.response.body.size`, `user_agent.original`, `artex.duration_ns`, `error.type` |
+| `artex.alert` | any | `security_rule.name`, `security_rule.description`, `security_rule.category`, `artex.alert.severity` | `artex.alert.count`, `artex.alert.first_seen`, `artex.alert.last_seen`, `artex.identity`, `artex.attribution.identity_trust`, `artex.registered_domain`, `artex.subject_event_id`, `artex.exchange_id`, `artex.alert.correlation`, `artex.alert.related_event_ids`, and the detector's own fields, see below |
 | `artex.heartbeat` | any | `artex.heartbeat.interval_s`, `.uptime_s`, `.events_total`, `.dropped_total`, `.write_errors_total` | |
 | `artex.audit_config` | any | `artex.audit_config.hash`, `.retention_s`, `.max_bytes` | |
 | `artex.audit_pruned` | any | `artex.audit_pruned.files`, `.bytes` | `artex.audit_pruned.oldest_kept` |
 
+"Often present" lists the fields the schema does not require, even where every current emitter sets them: `artex.http`, `artex.tunnel` and `artex.tool_call` records always carry `artex.attribution.identity_trust` today.
+
 `artex.hook` (agent stream) is reserved by v1 and not emitted yet. The schema already types its fields, such as `artex.hook.decision`; its required fields are added with the event.
+
+The schema also declares fields that no record carries yet: `agent_id`, `parent_agent_id`, `artex.tunnel.bytes_sent`, `artex.tunnel.bytes_received`, `artex.in_scope`, `artex.destination_class`, `artex.policy_action`, `artex.signals`, `security_rule.reference` and `security_rule.version`. Do not build on them until an emitter sets them.
+
+The recording proxy's `artex.http` and `artex.tunnel` records carry the client's address in `client.address` (trust `server`, source `proxy_socket`) and always an `artex.attribution.identity_trust`. A request with a valid [attribution tag](/docs/configuration/#attribution-tags) carries its label as `artex.identity`, with source `proxy_tag` and trust `claimed`; a tag whose MAC fails gives source `proxy_tag_invalid` and trust `none` with no `artex.identity`, and untagged traffic has trust `none`.
 
 The [audit log](/docs/configuration/#audit-log) section describes what each field holds. Digests (`artex.tool.args_hmac`, `mcp.session.id`) are 128-bit keyed HMAC-SHA256 values in hex.
 
@@ -50,7 +56,7 @@ The [audit log](/docs/configuration/#audit-log) section describes what each fiel
 
 An alert's `artex.alert.severity` is one of `info`, `notice`, `warning`, `high` or `critical`, and it decides the record's own severity: `info` and `notice` are `INFO`, `warning` is `WARN`, `high` and `critical` are `ERROR`. Route on `artex.alert.severity`, which keeps the five levels: `info` is for the audit record only, `notice` and up are meant for an operator. The record's `body` is the human-readable reason. Alerts never carry a secret or request content, only rule names, hosts, sizes and keyed digests.
 
-An alert raised by a record names it: `artex.subject_event_id` is that record's `log.record.uid`, and `artex.exchange_id` the exchange it recorded, if any. `artex.identity` and `artex.registered_domain` are the identity and registrable domain (eTLD+1) the alert is about, taken from that record when the detector does not set them.
+An alert raised by a record names it: `artex.subject_event_id` is that record's `log.record.uid`, and `artex.exchange_id` the exchange it recorded, if any. `artex.identity` and `artex.registered_domain` are the identity and registrable domain (eTLD+1) the alert is about, taken from that record when the detector does not set them. The detectors below raise their alerts directly rather than from a record, so none of their alerts carries `artex.subject_event_id` yet.
 
 **Deduplication.** Alerts are deduplicated on the key (`security_rule.name`, `artex.identity` with its `artex.attribution.identity_trust`, or none, `artex.registered_domain`), so a `claimed` label and a `verified` identity of the same name stay apart. The first alert for a key is written, and for an hour after each record written for it, a repeat only adds to its count. When the hour ends, or `serve` stops, one record reports the repeats not yet written, with the last one's reason and fields. A repeat at a higher severity than the last one written is written at once. The alerts in the table below are never deduplicated: every occurrence is written in full, still with its count, since they are either rare or already rate-limited where they are raised. While more than 4096 keys are tracked, an alert with a new key is written without being tracked. Every alert record carries `artex.alert.count`, how many times its key has been raised so far, this one included, and `artex.alert.first_seen` and `artex.alert.last_seen`, the times of the first and latest. A key idle for an hour starts its count again. Treat the records of one key as one alert whose count rises, not as separate detections.
 
@@ -60,7 +66,7 @@ The detectors today:
 
 | `security_rule.name` | Severity | Fields |
 |----------------------|----------|--------|
-| `audit.tamper` | `high` | `gen_ai.tool.name`, `artex.traffic.host`, `artex.traffic.deleted`, `artex.traffic.kept`, `artex.identity`, `error.type` and `error.message` on failure |
+| `audit.tamper` | `high` | `gen_ai.tool.name`, `artex.traffic.host`, `artex.traffic.deleted`, `artex.traffic.kept`, `artex.identity`, `artex.attribution.identity_trust`, `error.type` and `error.message` on failure |
 | `egress.scope_dns_moved` | `warning` | `server.address`, `artex.registered_domain`, `artex.scope_rule`, `artex.scope_rule_kind`, `artex.egress.address`, `artex.egress.pinned_addresses`, `artex.egress.action` |
 | `egress.scope_internal_address` | `warning` | `server.address`, `artex.registered_domain`, `artex.scope_rule`, `artex.scope_rule_kind`, `artex.egress.address`, `artex.egress.reason`, `artex.egress.action` (`dropped`) |
 | `egress.proxy_refused` | `high` | `server.address`, `server.port`, `artex.egress.address`, `artex.egress.reason`, `artex.egress.action` (`refused`), `artex.egress.occurrences`, `client.address`, `artex.identity` and its `artex.attribution.*` fields; at most one a minute per reason, address and attribution |
