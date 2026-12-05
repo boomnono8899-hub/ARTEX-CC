@@ -345,10 +345,10 @@ function CoverageRing({ coverage, frontierOpen }: { coverage: Record<string, unk
           </Link>
         </div>
       </CardHeader>
-      <CardContent>
-        <div className="flex items-center gap-6">
-          <div className="relative shrink-0" style={{ width: size, height: size }}>
-            <svg width={size} height={size} className="-rotate-90">
+      <CardContent className="@container">
+        <div className="flex flex-col items-start gap-3 @[12rem]:flex-row @[12rem]:items-center @[12rem]:gap-4 @[15rem]:gap-6">
+          <div className="relative size-20 shrink-0 @[15rem]:size-[120px]">
+            <svg viewBox={`0 0 ${size} ${size}`} className="size-full -rotate-90">
               {arcs.map((arc, idx) => (
                 <circle
                   key={idx}
@@ -365,7 +365,7 @@ function CoverageRing({ coverage, frontierOpen }: { coverage: Record<string, unk
               ))}
             </svg>
             <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-2xl font-bold text-foreground">{entries}</span>
+              <span className="text-xl font-bold text-foreground @[15rem]:text-2xl">{entries}</span>
             </div>
           </div>
           <div className="space-y-1.5 text-xs">

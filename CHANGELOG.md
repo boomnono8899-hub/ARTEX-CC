@@ -29,6 +29,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The live demo, the web UI screenshots and the walkthrough are regenerated from the current server. The live demo now shows tagged traffic, pending and ignored scope entries, operator and agent hints, a lapsed claim with an unowned target change, a subagent in chat and a pending Intercept approval.
 
 ### Fixed
+- The web UI dashboard's Coverage card no longer runs its legend past the card's right edge when the four stat cards share a narrow row, as at a 1100px-wide window. The donut shrinks when the card is narrower, and the legend moves below it when the two no longer fit side by side.
 - A subagent's group in the web UI chat transcript now collapses when the subagent returns. It stayed open if it was open while the subagent ran, and only a group already finished when the transcript loaded started collapsed.
 - The web UI report and its Markdown export counted goals in a `proven` state, which goals never reach, so they always showed `0` met. They now count `met` goals, labeled "Goals met / total", and highlight met goals in the goal list.
 - The dashboard, Tasks overview, Coverage gaps and the report showed goals as `Goal #2` instead of their text, since they read fields `/api/engagement` does not send. The Markdown report export failed on any engagement with goals for the same reason.

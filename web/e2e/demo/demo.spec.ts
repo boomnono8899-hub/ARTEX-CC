@@ -89,6 +89,18 @@ test('dashboard stat cards share one height', async ({ page }) => {
   expect(new Set(heights).size).toBe(1)
 })
 
+test('dashboard coverage legend stays within its card', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await page.goto('/demo/')
+  const card = page.locator('main .grid').first().locator('[data-slot=card]').nth(3)
+  await expect(card.getByText('Unexamined: 5')).toBeVisible()
+  const overflow = await card.evaluate(c => {
+    const right = c.getBoundingClientRect().right
+    return [...c.querySelectorAll('*')].some(el => el.getBoundingClientRect().right > right + 0.5)
+  })
+  expect(overflow).toBe(false)
+})
+
 test('intercept lists the seeded rules and a pending approval', async ({ page }) => {
   await page.goto('/demo/intercept')
   for (const rule of [
