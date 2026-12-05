@@ -32,7 +32,7 @@ Add to `~/.claude.json` (or project `.mcp.json`):
 
 Without `--proxy`, traffic capture tools are not registered.
 
-**Docker (all-in-one):** `docker compose up` starts PostgreSQL and ARTEX together with the web UI on. The `artex` container prints a banner on every start with the URL (`http://localhost:9400`) and, until a password is set, a one-time setup token; reprint it on a running container with `docker compose exec artex artex-cc web-info --data /app/data`. For MCP, use `http://localhost:9400/mcp` (type `http`) with the bearer token from `/app/data/mcp-config.json` in the container (generated once and kept in `/app/data/mcp-token`; delete that file and restart to rotate), or the Docker stdio config from the [getting started](https://artex-cc.com/docs/getting-started/#docker) page. Chat agents' shell commands in the container can reach only the recording proxy, DNS and in-scope addresses other than loopback, link-local, the host's own and the database's (`ARTEX_EXEC_EGRESS=scope`, with `NET_ADMIN` granted), and the proxy refuses the database, the server's own listeners and link-local and cloud metadata addresses; if `serve` exits with `installing the firewall failed`, set `ARTEX_EXEC_EGRESS=off` in `.env`. The database password is generated on first start into the `secrets` volume (or set `POSTGRES_PASSWORD` in `.env`); an `ARTEX_PG` in `.env` that still carries the old `ccartex` password must drop it after upgrading; see [Docker database password](https://artex-cc.com/docs/configuration/#docker-database-password).
+**Docker (all-in-one):** `docker compose up` starts PostgreSQL and ARTEX together with the web UI on. The `artex` container prints a banner on every start with the URL (`http://localhost:9400`) and, until a password is set, a one-time setup token; reprint it on a running container with `docker compose exec artex artex-cc web-info --data /app/data` (`podman compose exec` under Podman). For MCP, use `http://localhost:9400/mcp` (type `http`) with the bearer token from `/app/data/mcp-config.json` in the container (generated once and kept in `/app/data/mcp-token`; delete that file and restart to rotate), or the Docker stdio config from the [getting started](https://artex-cc.com/docs/getting-started/#docker) page. Chat agents' shell commands in the container can reach only the recording proxy, DNS and in-scope addresses other than loopback, link-local, the host's own and the database's (`ARTEX_EXEC_EGRESS=scope`, with `NET_ADMIN` granted), and the proxy refuses the database, the server's own listeners and link-local and cloud metadata addresses; if `serve` exits with `installing the firewall failed`, set `ARTEX_EXEC_EGRESS=off` in `.env`. The database password is generated on first start into the `secrets` volume (or set `POSTGRES_PASSWORD` in `.env`); an `ARTEX_PG` in `.env` that still carries the old `ccartex` password must drop it after upgrading; see [Docker database password](https://artex-cc.com/docs/configuration/#docker-database-password).
 
 ## Start a pentest
 
@@ -69,6 +69,7 @@ Claude runs autonomously on a 5-minute loop. You can steer it with a hint from t
 | `--plugin-dir DIR` | Plugin directory (or `ARTEX_PLUGIN_DIR`, default `~/.artex/plugins`) |
 | `--no-plugins` | Disable plugin loading |
 | `--timeout 30` | Graceful shutdown timeout in seconds |
+| `ARTEX_PUBLIC_URL`, `ARTEX_PUBLIC_PROXY` | Env vars: web UI URL and proxy address the `serve --web` startup banner and `web-info` show, for a server reached through a published port or another name (default the listen address and, for `serve`, the `--proxy` address; the Docker image sets both, and `docker-compose.yml` matches them to `ARTEX_WEB_PORT` and `ARTEX_PROXY_PORT`) |
 | `ARTEX_COOKIE_SECURE` | Env var: force the web UI session cookie's `Secure` flag on (`true`) or off (`false`); unset, it is on when allowed hosts are set; `false` sends the cookie in cleartext over plain HTTP |
 | `ARTEX_AUDIT_HEARTBEAT` | Env var: how often each audit stream gets an `artex.heartbeat` record (at least `1s`, default `60s`) |
 | `ARTEX_AUDIT_RETENTION` | Env var: how long rotated audit files are kept, a Go duration that may start with days such as `7d` or `1d12h`; `0` keeps them forever (default `7d`). Per stream: `ARTEX_AUDIT_RETENTION_TARGET`, `_AGENT`, `_ANTHROPIC`. Pruned at startup and hourly; the active file is never deleted. Local files only |
@@ -76,7 +77,7 @@ Claude runs autonomously on a 5-minute loop. You can steer it with a hint from t
 | `ARTEX_INTENT_LEASE` | Env var: how long a `start_intent` claim stays exclusive before another session may take it over, in whole minutes (for example `45m`; default `30m`) |
 | `ARTEX_WRAPUP` | Env var: `off` ignores automatic wrap-up signals (usage limits, budgets); manual wrap-up from `request_wrapup` or the web UI still works. Read per process, so set it on every `serve` sharing the database (default `on`) |
 | `ARTEX_WRAPUP_SOFT`, `ARTEX_WRAPUP_HARD`, `ARTEX_WRAPUP_WEEKLY_SOFT` | Env vars: utilization fractions at which the web UI runner sets wrap-up `soft` (five-hour, default `0.85`), `hard` (default `0.95`) and weekly `soft` (default `0.95`) |
-| `ARTEX_WRAPUP_GRACE` | Env var: at `hard`, how long a web UI conversation in a turn may go without activity before it is stopped; a tool call waiting for an Intercept approval counts as activity (at least `1s`, default `3m`) |
+| `ARTEX_WRAPUP_GRACE` | Env var: at `hard`, how long a web UI conversation in a turn may go without activity before it is stopped; a tool call waiting for an Intercept approval counts as activity (whole seconds from `1s` to `1h`, default `3m`) |
 | `ARTEX_WRAPUP_RESUME` | Env var: resume `limited` web UI conversations after their usage window resets (default off) |
 | `ARTEX_WRAPUP_BUDGET_USD` | Env var: web UI runner spend budget for the engagement, `soft` at the soft share (default 85%) and `hard` at 100% (default `0`, off) |
 | `ARTEX_AGENT_SCOPE_AUTO_APPROVE` | Env var: enforce agents' scope widening at once instead of holding it for approval on the web UI Scope tab, still marked auto-approved (`1`/`true`; overrides `init --agent-scope-auto-approve`). Reopens the prompt-injection scope risk on purpose; for unattended lab runs |
@@ -100,7 +101,7 @@ Set `ARTEX_CREDENTIAL_KEY` (hex-encoded 32-byte AES-256-GCM key) to encrypt stor
 
 ## Proxy CA trust
 
-The `init` command generates a CA certificate at `traffic/_ca/mitmproxy-ca-cert.pem` and prints OS-specific trust instructions. Without trusting the CA, HTTPS interception through the recording proxy will fail with TLS errors.
+The `init` command generates a CA certificate at `<data>/traffic/_ca/mitmproxy-ca-cert.pem` and prints OS-specific trust instructions. Without trusting the CA, HTTPS interception through the recording proxy will fail with TLS errors.
 
 ## Claude Code CLI through the proxy
 
@@ -134,7 +135,7 @@ Match the port to `--proxy`; a non-loopback proxy needs the `ARTEX_PROXY_AUTH` c
 
 **Proxy CA not trusted:** HTTPS traffic through the proxy fails with certificate errors. Trust the CA cert (see `artex-cc init` output for the command).
 
-**Traffic tools missing:** The `traffic_*` tools and `bind_finding_traffic` only appear when `--proxy` is set on `serve`.
+**Traffic tools missing:** The `traffic_*` tools, `bind_finding_traffic` and `bind_fact_traffic` only appear when `--proxy` is set on `serve` (`artex-cc tools` marks them).
 
 **Proxy address already in use:** `serve` exits with "failed to open traffic proxy" when it cannot listen on the `--proxy` address, usually because another `--stdio` session's `serve` holds it. For several sessions on one engagement, run one HTTP `serve` with `--proxy` and connect every session to it. For different engagements, give each its own fixed port (`--data` defaults to the launch directory, so one user-level config with a fixed `--proxy` collides across projects). A throwaway `--proxy 127.0.0.1:0` only helps an extra session with the same `--data`, and only reads what the port owner records while it runs.
 

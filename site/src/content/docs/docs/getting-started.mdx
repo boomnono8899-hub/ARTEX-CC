@@ -66,7 +66,7 @@ You need PostgreSQL running locally (or anywhere reachable).
    artex-cc init --pg "postgres://localhost/ccartex" --goal "Pentest example.com"
    ```
 
-   `init` creates the schema, sets up the engagement, generates a CA certificate for HTTPS interception, and prints trust instructions for your OS. See [Proxy CA trust](/docs/configuration/#proxy-ca-trust). It also prints an MCP config snippet; a password in the DSN is shown there as `***`, so fill it in or pass the DSN through `ARTEX_PG` in the server's `env` instead. Last, it prints an `env` block for `~/.claude/settings.json` that sends Claude Code's tools through the recording proxy; see [Claude Code CLI through the proxy](/docs/configuration/#claude-code-cli-through-the-proxy).
+   `init` creates the schema, sets up the engagement, generates a CA certificate for HTTPS interception, and prints trust instructions for your OS. See [Proxy CA trust](/docs/configuration/#proxy-ca-trust). It also prints an MCP config snippet; a password in the DSN is shown there as `***`, so fill it in or pass the DSN through `ARTEX_PG` in the server's `env` instead. Unless it could not create or load the CA, it then prints an `env` block for `~/.claude/settings.json` that sends Claude Code's tools through the recording proxy; see [Claude Code CLI through the proxy](/docs/configuration/#claude-code-cli-through-the-proxy).
 
 2. Add the MCP server to Claude Code, in `~/.claude.json` or a project `.mcp.json`:
 
@@ -114,11 +114,12 @@ This starts PostgreSQL and ARTEX together, with the [web UI](/docs/web-ui/) on. 
   Setup token:  <setup token>  (one time, then choose a password)
   MCP:          http://localhost:9400/mcp  (bearer in /app/data/mcp-config.json)
   Proxy:        localhost:8788  (credentials in /app/data/proxy-auth)
+  Egress:       scope (chat agents' commands reach only the proxy, DNS and in-scope addresses)
   Show again:   docker compose exec artex artex-cc web-info --data /app/data
 ------------------------------------------------------------------------
 ```
 
-Open the **First login** link, which fills in the setup token, and choose a password. The setup token is generated on first run and kept owner-only in the `data` volume, so a restart prints the same one until a password is set; after that the banner says to log in with your password. If the containers were already running, `docker compose up` attaches without replaying earlier output, so the banner has scrolled past: print it again with `docker compose exec artex artex-cc web-info --data /app/data`, or find it in `docker compose logs artex` (plain `docker logs` needs the full container name, `artex-cc-artex-1`). A volume that already has a password, for example from an earlier run, shows a log-in line instead of a setup token. Forgot the password? `docker compose exec artex rm /app/data/auth.json`, then `docker compose restart artex` for a new setup token.
+Open the **First login** link, which fills in the setup token, and choose a password. The setup token is generated on first run and kept owner-only in the `data` volume, so a restart prints the same one until a password is set; after that the banner says to log in with your password. If the containers were already running, `docker compose up` attaches without replaying earlier output, so the banner has scrolled past: print it again with `docker compose exec artex artex-cc web-info --data /app/data`, or find it in `docker compose logs artex` (plain `docker logs` needs the full container name, `artex-cc-artex-1`). A volume that already has a password, for example from an earlier run, shows a log-in line instead of a setup token. Forgot the password? `docker compose exec artex rm /app/data/auth.json`, then `docker compose restart artex` for a new setup token. Under Podman, the banner's **Show again** line reads `podman compose exec`, and the `docker compose` commands here become `podman compose`.
 
 To upgrade, update the checkout and rebuild the image:
 

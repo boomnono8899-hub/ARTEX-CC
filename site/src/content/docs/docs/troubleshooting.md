@@ -25,11 +25,11 @@ artex-cc health --pg "postgres://localhost/ccartex"
 
 ## HTTPS through the proxy fails with certificate errors
 
-The proxy CA is not trusted. Trust `traffic/_ca/mitmproxy-ca-cert.pem` using the instructions `artex-cc init` printed, or pass it to the tool directly (for example `curl --cacert`). See [Proxy CA trust](/docs/configuration/#proxy-ca-trust).
+The proxy CA is not trusted. Trust `traffic/_ca/mitmproxy-ca-cert.pem` in the data directory using the instructions `artex-cc init` printed, or pass it to the tool directly (for example `curl --cacert`). See [Proxy CA trust](/docs/configuration/#proxy-ca-trust).
 
 ## Traffic tools are missing
 
-The `traffic_*` tools and `bind_finding_traffic` are only registered when `serve` runs with `--proxy`. Add `"--proxy", "127.0.0.1:8788"` to the MCP server args.
+The `traffic_*` tools, `bind_finding_traffic` and `bind_fact_traffic` are only registered when `serve` runs with `--proxy`. Add `"--proxy", "127.0.0.1:8788"` to the MCP server args.
 
 ## `serve` exits with `failed to open traffic proxy`
 
@@ -57,7 +57,7 @@ Something on the host already listens on `127.0.0.1:9400` or `127.0.0.1:8788`: a
 docker compose exec artex artex-cc web-info --data /app/data
 ```
 
-Or search the logs with `docker compose logs artex`. For a native server, run `artex-cc web-info --data DIR` with the server's data directory. The setup token stays the same across restarts until a password is set, so a token from an earlier start still works.
+Under Podman, use `podman compose exec` instead. Or search the logs with `docker compose logs artex`. For a native server, run `artex-cc web-info --data DIR` with the server's data directory. The setup token stays the same across restarts until a password is set, so a token from an earlier start still works.
 
 ## The banner says "Log in" instead of showing a setup token
 

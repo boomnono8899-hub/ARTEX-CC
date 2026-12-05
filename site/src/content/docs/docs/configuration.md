@@ -13,7 +13,7 @@ ARTEX reads its PostgreSQL connection string from `--pg` or the `ARTEX_PG` envir
 | `artex-cc init` | Create the schema and a new engagement, generate the proxy CA |
 | `artex-cc health` | Check PostgreSQL, the schema and optionally the traffic database |
 | `artex-cc tools` | List the MCP tool catalog, marking the proxy-only tools (`--json` for machine output) |
-| `artex-cc identity` | Issue, rotate or inspect `X-Artex-Identity` tokens for HTTP clients (see [MCP clients](/docs/mcp-clients/#separate-claim-holders)) |
+| `artex-cc identity` | Issue, rotate or inspect `X-Artex-Identity` tokens for HTTP clients (see [MCP clients](/docs/mcp-clients/#separate-claim-holders)), and print tagged proxy URLs with `identity proxy-tag` (see [Attribution tags](#attribution-tags)) |
 | `artex-cc web-info` | Print the web UI URL, how to log in (the setup token while no password is set) and where the MCP bearer and proxy credentials are, read from `--data` |
 | `artex-cc wrapup signal` | Set or clear one automatic [wrap-up](/docs/hands-free/#wrap-up) window from a usage figure, for a statusline or another feed (see [`wrapup signal` flags](#wrapup-signal-flags)) |
 | `artex-cc completion` | Print a shell completion script (`bash`, `zsh`, `fish`) |
@@ -52,8 +52,9 @@ artex-cc init --pg "postgres://localhost/ccartex" --goal "Bug bounty: corp.examp
 | `--require-identity` | Refuse intent claims from callers without a verified `X-Artex-Identity` (or `ARTEX_REQUIRE_IDENTITY`). HTTP only; `serve --stdio` refuses to start with it. See [Requiring an identity](/docs/mcp-clients/#requiring-an-identity) | off |
 | `--timeout N` | Graceful shutdown timeout in seconds | `30` |
 | `--debug` | Debug-level logging | off |
+| `--version` | Print the version and exit | off |
 
-Without `--proxy`, the `traffic_*` tools and `bind_finding_traffic` are not registered.
+Without `--proxy`, the `traffic_*` tools, `bind_finding_traffic` and `bind_fact_traffic` are not registered. `artex-cc tools` marks the proxy-only ones.
 
 See [Plugins](/docs/plugins/) for how the plugin directory is scanned and what a plugin receives and returns.
 
@@ -68,6 +69,7 @@ See [Plugins](/docs/plugins/) for how the plugin directory is scanned and what a
 | `--dry-run` | Show what would be created without creating it | off |
 | `--format FMT` | Output format, `text` or `json` | `text` |
 | `--agent-scope-auto-approve` | Store `"agent_scope_auto_approve": true` in `.artex.json`, so agents' scope widening is enforced at once instead of waiting for your approval on the [Scope tab](/docs/web-ui/#scope). For unattended runs only; see [Agent scope auto-approve](/docs/web-ui/#agent-scope-auto-approve) | off |
+| `--version` | Print the version and exit | off |
 
 ## `health` flags
 
@@ -149,6 +151,8 @@ Each variable is a fallback for the matching flag; a flag on the command line wi
 | `ARTEX_AUDIT_RETENTION_BYTES_TARGET`, `ARTEX_AUDIT_RETENTION_BYTES_AGENT`, `ARTEX_AUDIT_RETENTION_BYTES_ANTHROPIC` | | Size cap for one stream, overriding `ARTEX_AUDIT_RETENTION_BYTES` | `ARTEX_AUDIT_RETENTION_BYTES` |
 | `ARTEX_CLAUDE_BIN` | `--claude-bin` | Path to the `claude` CLI used by the web UI chat | `claude` |
 | `ARTEX_PLUGIN_DIR` | `--plugin-dir` | Plugin directory | `~/.artex/plugins` |
+| `ARTEX_PUBLIC_URL` | | Web UI URL the `serve --web` startup banner and `web-info` show, for a server reached through a published port or another name | the listen address |
+| `ARTEX_PUBLIC_PROXY` | | Proxy address the startup banner shows when `serve` runs with `--proxy`, and that `web-info` shows | the `--proxy` address for `serve`; no proxy line for `web-info` |
 
 An invalid `ARTEX_WRAPUP_*` value is a startup error. These set the defaults of the matching fields under **Settings > LLM > Wrap-up** in the web UI; a field saved there takes precedence, and fields never saved there keep following these variables.
 
@@ -160,10 +164,8 @@ The Docker image also reads these on startup:
 | `ARTEX_PROXY` | Recording proxy listen address | `0.0.0.0:8788` |
 | `ARTEX_PROXY_AUTH` | Proxy credentials for clients outside the container, generated into `/app/data/proxy-auth` when unset | generated |
 | `ARTEX_CONTAINER` | Marks the process as running in the ARTEX image, so `web-info` shows the egress line and the compose hint. The image sets it | `1` |
-| `ARTEX_PUBLIC_URL` | Web UI URL the startup banner and `web-info` show | `http://localhost:9400` |
-| `ARTEX_PUBLIC_PROXY` | Proxy address the startup banner and `web-info` show | `localhost:8788` |
 
-`docker-compose.yml` also reads `ARTEX_WEB_PORT` and `ARTEX_PROXY_PORT`, the host ports it publishes on `127.0.0.1` (defaults `9400` and `8788`), and sets the two variables above to match.
+The image also sets `ARTEX_PUBLIC_URL` to `http://localhost:9400` and `ARTEX_PUBLIC_PROXY` to `localhost:8788`. `docker-compose.yml` reads `ARTEX_WEB_PORT` and `ARTEX_PROXY_PORT`, the host ports it publishes on `127.0.0.1` (defaults `9400` and `8788`), and sets those two variables to match.
 
 ### Docker overrides
 
@@ -189,7 +191,7 @@ The same file can change the PostgreSQL service, for example `command: ["postgre
 
 ### Docker database password
 
-The compose stack has no fixed database password. On its first start the `postgres` service generates one and keeps it in the `secrets` volume, readable by root only, with a `pgpass` file that the `artex` container reads through `PGPASSFILE`; the default `ARTEX_PG` names no password, and the `pgpass` entry applies to `postgres:5432` only. A data volume created by an earlier version, whose password was `ccartex`, gets a generated one on the first start after upgrading, set before the server starts. To choose the password yourself, set `POSTGRES_PASSWORD` in `.env` next to `docker-compose.yml`; it is written over the stored one on every start, but PostgreSQL applies it only when it creates a new volume. An `ARTEX_PG` set in `.env` takes the place of the default, and a password in it overrides the `pgpass` file, so one that still carries the old `ccartex` password fails to log in after upgrading; the `artex` container warns about it at start. Remove `ARTEX_PG` from `.env`, or the `:ccartex` from it. To rotate the generated password:
+The compose stack has no fixed database password. On its first start the `postgres` service generates one and keeps it in the `secrets` volume, readable by root only, with a `pgpass` file that the `artex` container reads through `PGPASSFILE`; the default `ARTEX_PG` names no password, and the `pgpass` entry applies to `postgres:5432` only. A data volume created by an earlier version, whose password was `ccartex`, gets a generated one on the first start after upgrading, set before the server starts. To choose the password yourself, set `POSTGRES_PASSWORD` in `.env` next to `docker-compose.yml`; it is written over the stored one on every start, but PostgreSQL applies it only when it creates a new volume. `POSTGRES_USER` and `POSTGRES_DB` in `.env` name the role and database (both `ccartex` by default), and the default `ARTEX_PG` follows them; PostgreSQL also applies those only when it creates a new volume. An `ARTEX_PG` set in `.env` takes the place of the default, and a password in it overrides the `pgpass` file, so one that still carries the old `ccartex` password fails to log in after upgrading; the `artex` container warns about it at start. Remove `ARTEX_PG` from `.env`, or the `:ccartex` from it. To rotate the generated password:
 
 ```sh
 docker compose exec postgres rm /run/artex-secrets/pg-password
@@ -199,9 +201,9 @@ docker compose restart artex
 
 ## Data directory
 
-The data directory holds `.artex.json`, the identity, claim label, audit digest and proxy tag keys (`identity.key`, `owner-label.key`, `audit-hmac.key`, `proxy-tag.key`), captured traffic and the proxy CA under `traffic/`, Claude Code's own API traffic under `traffic-anthropic/`, saved evidence under `evidence/`, the [audit log](#audit-log) under `audit/` (unless `--audit-dir` moves it), and with `--web` the web UI's state (`auth.json`, `setup-token.json` until a password is set, `mcp-token`, `mcp-config.json`, conversations, settings, and the [workspace](/docs/web-ui/) under `workspace/`).
+The data directory holds `.artex.json`, the identity, claim label, audit digest and proxy tag keys (`identity.key`, `owner-label.key`, `audit-hmac.key`, `proxy-tag.key`), captured traffic and the proxy CA under `traffic/`, Claude Code's own API traffic under `traffic-anthropic/`, copies of the proxy CA for agents' tools (`runner-proxy-ca.pem` and `runner-proxy-ca-bundle.pem`), saved evidence under `evidence/`, the [audit log](#audit-log) under `audit/` (unless `--audit-dir` moves it), and with `--web` the web UI's state (`auth.json`, `setup-token.json` until a password is set, `mcp-token`, `mcp-config.json`, conversations, settings, chat conversations' MCP and shell files under `chat-mcp/` with the executor ids they were given in `chat-mcp/exec-ids.json`, their hook tokens under `runner-hooks/` and workspaces under `chat-workspaces/`, and the [workspace](/docs/web-ui/) under `workspace/`). In Docker it also holds `proxy-auth`, the generated proxy credentials.
 
-ARTEX writes these owner-only: files 0600, directories 0700. When `init` or `serve` has to create the data directory it creates it 0711, so other users can reach the public CA certificate in `traffic/_ca` without listing anything else; an existing directory keeps its mode. On the first start after upgrading from a version that wrote them world-readable, and only in a directory that already holds a file only ARTEX writes (such as `.artex.json` or `owner-label.key`), ARTEX removes group and other access from the files and directories it owns there and leaves everything else alone. In a fresh or unrelated directory, such as a project folder with its own `workspace/`, it changes nothing.
+ARTEX writes these owner-only, files 0600 and directories 0700, except what executor users must reach: `traffic/_ca` (0755) and the two CA copies (0644), `runner-hooks/` and `chat-workspaces/` (0711, traverse only), and each conversation's hook token (0440). When `init` or `serve` has to create the data directory it creates it 0711, so other users can reach the public CA certificate in `traffic/_ca` without listing anything else; an existing directory keeps its mode. On the first start after upgrading from a version that wrote them world-readable, and only in a directory that already holds a file only ARTEX writes (such as `.artex.json` or `owner-label.key`), ARTEX removes group and other access from the files and directories it owns there and leaves everything else alone. In a fresh or unrelated directory, such as a project folder with its own `workspace/`, it changes nothing.
 
 Because the files are owner-only, run `init` and `serve` as the same user. A `serve` running as another user cannot read `.artex.json` and exits with `failed to load engagement config`.
 
@@ -272,19 +274,19 @@ A CONNECT's tag covers every request inside its tunnel; plain HTTP is tagged per
 
 A tag is a claimed label. The process that sends it holds the credential and can strip, change or replay it, so a valid MAC says ARTEX minted the tag, not that this client sent it. Use tags to sort and triage traffic, not as proof of who sent it. Untagged traffic is recorded as untagged. Set `ARTEX_PROXY_REQUIRE_TAG=1` to refuse it with `407` instead, which turns a client that silently lost its tag into a visible failure. With it on, a CLI Claude Code session or any other tool needs a tagged proxy URL from `identity proxy-tag`.
 
-For a proxy beyond loopback, tags and `ARTEX_PROXY_AUTH` share the one `Proxy-Authorization` header: the label stays the user and the `ARTEX_PROXY_AUTH` password follows the MAC after a dot, as `http://ops%2Falice:<mac>.<password>@proxy-host:8788`. `identity proxy-tag` adds it when `--proxy` is not loopback and `ARTEX_PROXY_AUTH` is set. The plain `user:password` pair is still accepted as untagged traffic, unless `ARTEX_PROXY_REQUIRE_TAG` is on. Admission still depends on the password alone: a tag never admits a client beyond loopback on its own. The SOCKS5 and transparent listeners do not read tags yet.
+For a proxy beyond loopback, tags and `ARTEX_PROXY_AUTH` share the one `Proxy-Authorization` header: the label stays the user and the `ARTEX_PROXY_AUTH` password follows the MAC after a dot, as `http://ops%2Falice:<mac>.<password>@proxy-host:8788`. `identity proxy-tag` adds it when `--proxy` is not loopback, and exits with an error when `ARTEX_PROXY_AUTH` is not set in its environment. The plain `user:password` pair is still accepted as untagged traffic, unless `ARTEX_PROXY_REQUIRE_TAG` is on. Admission still depends on the password alone: a tag never admits a client beyond loopback on its own.
 
 ### Pacing
 
 By default the proxy forwards requests as fast as the client sends them, so one `ffuf` run or a tight `curl` loop can trip a target's rate limits or a bug bounty program's request cap. Set `ARTEX_NOISE_PROFILE` to pace traffic per host:
 
-| Profile | Requests/s per host | Burst | `enrich_*` in flight per host |
-|---|---|---|---|
-| `quiet` | 2 | 4 | 1 |
-| `balanced` | 5 | 10 | 2 |
-| `aggressive` | 20 | 40 | 4 |
+| Profile | Requests/s per host | Burst | `enrich_*` in flight per host | `enrich_*` in flight across hosts | `enrich_*` retries |
+|---|---|---|---|---|---|
+| `quiet` | 2 | 4 | 1 | 8 | 3 |
+| `balanced` | 5 | 10 | 2 | 16 | 3 |
+| `aggressive` | 20 | 40 | 4 | 32 | 2 |
 
-Every request through the proxy waits for its host's budget, with a little jitter: each request inside an intercepted HTTPS tunnel and each plain-HTTP request, and a passthrough tunnel once per connection, since its requests are not visible. That covers chat agents' shell commands, which route through the proxy, and `traffic_replay`. The proxy applies the rate and jitter only: it does not limit how many requests are in flight or retry `429` and `503`. A request waits at most 30 seconds. When a host's queue is longer than that, the request is held for the full 30 seconds and then goes out unpaced without using the host's budget, and the proxy logs it. The `enrich_*` HTTP probe is paced the same way, is also limited to the in-flight count in the table, and backs off on `429` and `503`. Spellings of one host share its budget: case, a trailing dot, IDNA, IPv4-mapped IPv6 and default ports, and a passthrough tunnel to port 443 shares it with the intercepted HTTPS requests to that host. Each minute the log shows the requests per host that were paced.
+Every request through the proxy waits for its host's budget, with a little jitter: each request inside an intercepted HTTPS tunnel and each plain-HTTP request, and a passthrough tunnel once per connection, since its requests are not visible. That covers chat agents' shell commands, which route through the proxy, and `traffic_replay`. The proxy applies the rate and jitter only: it does not limit how many requests are in flight or retry `429` and `503`. A request waits at most 30 seconds. When a host's queue is longer than that, the request is held for the full 30 seconds and then goes out unpaced without using the host's budget, and the proxy logs it. The `enrich_*` HTTP probe is paced the same way and is also limited to the in-flight counts in the table, per host and across all hosts. It backs off on `429` and `503`, and retries a bodiless `GET`, `HEAD` or `OPTIONS` after a `429` or `503`, up to the count in the table; a bot-mitigation challenge or a `Retry-After` longer than the profile's backoff cap is not retried. Spellings of one host share its budget: case, a trailing dot, IDNA, IPv4-mapped IPv6 and default ports, and a passthrough tunnel to port 443 shares it with the intercepted HTTPS requests to that host. Each minute the log shows the requests per host that were paced.
 
 Pacing does not apply to traffic that bypasses the proxy, such as raw `nmap` scans or a command that clears the proxy variables.
 
