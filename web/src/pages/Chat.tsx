@@ -59,7 +59,7 @@ export default function Chat() {
   }
 
   return (
-    <div className="grid h-[calc(100svh-3rem)] grid-rows-[minmax(0,14rem)_minmax(0,1fr)] gap-3 p-3 md:grid-cols-[18rem_1fr] md:grid-rows-1">
+    <div className="grid h-[calc(100svh-3rem)] grid-rows-[minmax(0,14rem)_minmax(0,1fr)] gap-3 p-3 lg:grid-cols-[18rem_1fr] lg:grid-rows-1">
       <ConversationList
         conversations={conversations}
         activeId={activeId}
@@ -106,7 +106,7 @@ export default function Chat() {
           <WrapupGateDialog open={gateOpen} onOpenChange={setGateOpen} onSend={composer.submit} />
         </div>
       ) : (
-        <div className={`${PANE} flex min-h-0 flex-col items-center justify-center gap-3 p-6 text-center`}>
+        <div className={`${PANE} flex min-h-0 min-w-0 flex-col items-center justify-center gap-3 p-6 text-center`}>
           <div className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
             <MessageSquare className="size-6" />
           </div>
@@ -114,7 +114,7 @@ export default function Chat() {
           <p className="max-w-sm text-xs text-muted-foreground">
             Pick a model and begin, or select an existing conversation from the list.
           </p>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <SelectRoot value={newModel} onValueChange={setNewModel}>
               <SelectTrigger
                 size="sm"

@@ -171,6 +171,17 @@ test('chat groups a subagent under its Agent call', async ({ page }) => {
   await expect(group.getByText('Enumerate and resolve subdomains')).toBeVisible()
 })
 
+test('chat fits main at a tablet width', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 900 })
+  await page.goto('/demo/chat')
+  await expect(page.getByText('Start a new conversation')).toBeVisible()
+  const overflow = () => page.locator('main').evaluate(m => m.scrollWidth - m.clientWidth)
+  expect(await overflow()).toBe(0)
+  await page.getByText('Recon acme.example').click()
+  await expect(page.getByText('Recon summary')).toBeVisible()
+  expect(await overflow()).toBe(0)
+})
+
 test('mutations report read-only', async ({ page }) => {
   await page.goto('/demo/tasks')
   await expect(page.getByText('Live demo: a fictional, seeded engagement.')).toBeVisible()
