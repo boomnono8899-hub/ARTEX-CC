@@ -11,6 +11,7 @@ import { CoverageSkeleton } from '../components/skeletons/CoverageSkeleton'
 import { toast } from 'sonner'
 import { downloadFile } from '../lib/export'
 import { cn } from '../lib/utils'
+import { goalLabel } from '../lib/report'
 
 const OUTCOME_ICONS: Record<string, typeof CheckCircle2> = {
   reported: AlertTriangle,
@@ -273,7 +274,7 @@ function StructuralGaps({ gaps }: { gaps: CoverageGaps }) {
   const sections: { title: string; items: any[]; render: (item: any) => string; link: (item: any) => string }[] = [
     { title: 'Untargeted Assets', items: gaps.untargeted_assets, render: (a: CoverageGaps['untargeted_assets'][0]) => `${a.type}: ${a.label}`, link: (a) => `/assets?id=${a.id}` },
     { title: 'Unresolved Intents', items: gaps.unresolved_intents, render: (n: CoverageGaps['unresolved_intents'][0]) => (n.payload.label as string) || `Intent #${n.id}`, link: (n) => `/graph?focus=${n.id}` },
-    { title: 'Unproven Goals', items: gaps.unproven_goals, render: (n: CoverageGaps['unproven_goals'][0]) => (n.payload.label as string) || `Goal #${n.id}`, link: (n) => `/graph?focus=${n.id}` },
+    { title: 'Unproven Goals', items: gaps.unproven_goals, render: (n: CoverageGaps['unproven_goals'][0]) => goalLabel(n), link: (n) => `/graph?focus=${n.id}` },
     { title: 'Unenriched Services', items: gaps.unenriched_services, render: (a: CoverageGaps['unenriched_services'][0]) => a.label, link: (a) => `/assets?id=${a.id}` },
   ]
 

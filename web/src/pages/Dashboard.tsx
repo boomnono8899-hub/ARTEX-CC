@@ -20,7 +20,8 @@ import { Badge, severityVariant } from '../components/ui/badge'
 import { getEngagement, getActivity, getAssets } from '../lib/api'
 import { cn } from '../lib/utils'
 import { StatusBadge } from '../components/StatusBadge'
-import type { Activity, EngagementData, GraphNode, IntentSummary, UnownedWarning, UnrestoredChange } from '../lib/types'
+import type { Activity, EngagementData, EngagementGoal, GraphNode, IntentSummary, UnownedWarning, UnrestoredChange } from '../lib/types'
+import { goalLabel } from '../lib/report'
 
 function relativeTime(iso: string): string {
   const seconds = Math.floor((Date.now() - new Date(iso).getTime()) / 1000)
@@ -129,7 +130,7 @@ function ActivityFeed({ items }: { items: Activity[] }) {
   )
 }
 
-function GoalProgress({ goals }: { goals: GraphNode[] }) {
+function GoalProgress({ goals }: { goals: EngagementGoal[] }) {
   if (goals.length === 0) return null
 
   return (
@@ -146,7 +147,7 @@ function GoalProgress({ goals }: { goals: GraphNode[] }) {
             <div key={g.id} className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-foreground">
-                  {(g as any).label || (g.payload?.text as string) || `Goal #${g.id}`}
+                  {goalLabel(g)}
                 </p>
               </div>
               <StatusBadge domain="goal" value={g.state.includes('proven') && g.state !== 'disproven' ? 'proven' : g.state} dot />

@@ -17,6 +17,7 @@ import { addScope, approveScope, deleteScope, getScope, SCOPE_KINDS, type ScopeE
 import { getActivity, getEngagement, getHints, reactivateHint } from '../lib/api'
 import { timeAgo } from '../lib/format'
 import type { GraphNode, Hint } from '../lib/types'
+import { goalLabel } from '../lib/report'
 
 const Findings = lazy(() => import('./Findings'))
 const Assets = lazy(() => import('./Assets'))
@@ -143,7 +144,7 @@ function OverviewTab({ task }: { task: TaskSummary | undefined }) {
                 {goals.map((g) => (
                   <div key={g.id} className="flex items-start gap-3">
                     <p className="min-w-0 flex-1 text-sm text-foreground">
-                      {(g as GraphNode & { label?: string }).label || (g.payload?.text as string) || `Goal #${g.id}`}
+                      {goalLabel(g)}
                     </p>
                     <StatusBadge domain="goal" value={g.state} dot />
                   </div>

@@ -1,8 +1,13 @@
-import type { Activity, Asset, EngagementData, Finding, GraphNode, Hint } from './types'
+import type { Activity, Asset, EngagementData, EngagementGoal, Finding, GraphNode, Hint } from './types'
 
 export function hintLabel(h: GraphNode): string {
   const loose = h as GraphNode & { label?: string; text?: string }
   return loose.label || loose.text || (h.payload?.text as string) || (h.payload?.label as string) || `Hint #${h.id}`
+}
+
+export function goalLabel(g: EngagementGoal | GraphNode): string {
+  const text = 'payload' in g ? g.payload?.text : g.text
+  return (typeof text === 'string' && text) || `Goal #${g.id}`
 }
 
 export function hintStatus(h: Hint): string {
@@ -82,7 +87,7 @@ export function generateFullReport(
   const low = active.filter(f => f.severity === 'low')
   const info = active.filter(f => f.severity === 'info')
 
-  const goalsProven = engagement.goals.filter(g => g.state === 'proven').length
+  const goalsMet = engagement.goals.filter(g => g.state === 'met').length
   const goalsTotal = engagement.goals.length
   const intentsComplete = engagement.done_intents_total
   const intentsOpen = engagement.open_intents.length
@@ -125,7 +130,7 @@ export function generateFullReport(
   md += `### Key Statistics\n\n`
   md += `| Metric | Value |\n|--------|-------|\n`
   md += `| Assets discovered | ${assets.length} |\n`
-  md += `| Goals proven / total | ${goalsProven} / ${goalsTotal} |\n`
+  md += `| Goals met / total | ${goalsMet} / ${goalsTotal} |\n`
   md += `| Intents completed / total | ${intentsComplete} / ${intentsTotal} |\n`
   md += `| Open intents | ${intentsOpen} |\n`
   md += `| Running intents | ${intentsRunning} |\n\n`
@@ -197,7 +202,7 @@ export function generateFullReport(
     md += `### Goals\n\n`
     md += `| Goal | Status |\n|------|--------|\n`
     for (const g of engagement.goals) {
-      const label = (g.payload.label as string) ?? (g.payload.description as string) ?? `Goal #${g.id}`
+      const label = goalLabel(g)
       md += `| ${label.replace(/\|/g, '\\|')} | ${g.state} |\n`
     }
     md += `\n`

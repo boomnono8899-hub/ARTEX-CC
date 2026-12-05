@@ -3,7 +3,7 @@ export interface EngagementData {
   exploration_id: number
   description: string
   goal: string
-  goals: GraphNode[]
+  goals: EngagementGoal[]
   open_intents: IntentSummary[]
   running_intents: IntentSummary[]
   recent_done_intents: GraphNode[]
@@ -78,6 +78,15 @@ export interface IntentSummary {
   claim_expires_at?: string
   claim_expired?: boolean
   previous_owner?: string
+}
+
+// EngagementGoal is a goal as /api/engagement lists it: the node's payload
+// fields are flattened next to its id and state.
+export interface EngagementGoal {
+  id: number
+  state: string
+  text?: string
+  vulnclass?: string
 }
 
 export interface GraphNode {

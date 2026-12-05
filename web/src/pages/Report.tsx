@@ -5,7 +5,7 @@ import { Button } from '../components/ui/button'
 import { Badge, severityVariant } from '../components/ui/badge'
 
 import { getEngagement, getFindings, getAssets, getActivity, getHints } from '../lib/api'
-import { generateFullReport, hintLabel, hintStatus, markdownToHtml, wrapHtmlDocument } from '../lib/report'
+import { generateFullReport, goalLabel, hintLabel, hintStatus, markdownToHtml, wrapHtmlDocument } from '../lib/report'
 import { downloadFile } from '../lib/export'
 import { toast } from 'sonner'
 import type { Activity, Asset, EngagementData, Finding } from '../lib/types'
@@ -59,12 +59,12 @@ function SeverityTable({ findings }: { findings: Finding[] }) {
 }
 
 function StatsTable({ engagement, assets }: { engagement: EngagementData; assets: Asset[] }) {
-  const goalsProven = engagement.goals.filter(g => g.state === 'proven').length
+  const goalsMet = engagement.goals.filter(g => g.state === 'met').length
   const intentsTotal = engagement.done_intents_total + engagement.open_intents.length + engagement.running_intents.length
 
   const rows = [
     ['Assets discovered', String(assets.length)],
-    ['Goals proven / total', `${goalsProven} / ${engagement.goals.length}`],
+    ['Goals met / total', `${goalsMet} / ${engagement.goals.length}`],
     ['Intents completed / total', `${engagement.done_intents_total} / ${intentsTotal}`],
     ['Open intents', String(engagement.open_intents.length)],
     ['Running intents', String(engagement.running_intents.length)],
@@ -298,12 +298,12 @@ function GoalsTable({ engagement }: { engagement: EngagementData }) {
           </thead>
           <tbody>
             {engagement.goals.map(g => {
-              const label = (g as any).label || (g.payload?.label as string) || (g.payload?.description as string) || `Goal #${g.id}`
+              const label = goalLabel(g)
               return (
                 <tr key={g.id} className="border-b border-border">
                   <td className="py-1.5 px-3 text-foreground">{label}</td>
                   <td className="py-1.5 px-3">
-                    <Badge variant={g.state === 'proven' ? 'get' : 'default'}>{g.state}</Badge>
+                    <Badge variant={g.state === 'met' ? 'get' : 'default'}>{g.state}</Badge>
                   </td>
                 </tr>
               )

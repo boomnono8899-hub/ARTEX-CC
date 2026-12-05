@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { generateFullReport, generateReport } from '../report'
+import { generateFullReport, generateReport, goalLabel } from '../report'
 import type { Activity, EngagementData, Finding } from '../types'
 
 describe('generateFullReport', () => {
@@ -31,6 +31,29 @@ describe('generateFullReport', () => {
     ]
     const md = generateFullReport(engagement, [], [], activity)
     expect(md).toContain('nmap \\| top ports')
+  })
+
+  it('counts met goals and labels them by text', () => {
+    const engagement = {
+      task_id: 1, exploration_id: 1, description: '', goal: 'test',
+      goals: [
+        { id: 2, state: 'met', text: 'Domain admin', vulnclass: 'auth_bypass' },
+        { id: 3, state: 'open', text: 'Read the HR share' },
+        { id: 4, state: 'abandoned' },
+      ],
+      open_intents: [], running_intents: [], recent_done_intents: [], done_intents_total: 0,
+      frontier_open: 0, findings_total: 0, findings_dismissed: 0, findings_merged: 0, facts: 0,
+      finding_list: [], recent_facts: [], coverage: {}, task_credentials: [], hints: [],
+    } as unknown as EngagementData
+    const md = generateFullReport(engagement, [], [], [])
+    expect(md).toContain('| Goals met / total | 1 / 3 |')
+    expect(md).toContain('| Domain admin | met |')
+    expect(md).toContain('| Goal #4 | abandoned |')
+  })
+
+  it('labels goal nodes from their payload text', () => {
+    expect(goalLabel({ id: 7, kind: 'goal', state: 'open', payload: { text: 'Pivot to the DMZ' } })).toBe('Pivot to the DMZ')
+    expect(goalLabel({ id: 8, kind: 'goal', state: 'open', payload: {} })).toBe('Goal #8')
   })
 
   it('lists every hint with its state', () => {
