@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,7 +15,7 @@ import (
 
 func TestExecEnv(t *testing.T) {
 	in := []string{"PATH=/usr/bin", "ARTEX_PG=postgres://u:p@db/x", "ANTHROPIC_API_KEY=s", "CLAUDE_CODE_OAUTH_TOKEN=o", "MY_SECRET=x", "HOME=/root", "LANG=C", "NMAP_PRIVILEGED=1", "LC_FOO=x"}
-	want := []string{"PATH=/usr/bin", "LANG=C", "NMAP_PRIVILEGED=1", "HTTP_PROXY=http://127.0.0.1:8788", "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1"}
+	want := []string{"PATH=/usr/bin", "LANG=C", "NMAP_PRIVILEGED=1", "HTTP_PROXY=http://127.0.0.1:8788", "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1"}
 	if got := ExecEnv(in, []string{"HTTP_PROXY=http://127.0.0.1:8788"}); !slices.Equal(got, want) {
 		t.Errorf("ExecEnv = %v", got)
 	}
@@ -25,6 +26,40 @@ func TestUnprivilegedEnv(t *testing.T) {
 	want := []string{"PATH=/usr/bin", "NMAP_PRIVILEGED_X=1", "LANG=C"}
 	if got := UnprivilegedEnv(in); !slices.Equal(got, want) {
 		t.Errorf("UnprivilegedEnv = %v, want %v", got, want)
+	}
+}
+
+func TestExecEnvSkipsPythonUserSite(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("needs python3")
+	}
+	home := t.TempDir()
+	env := append(ExecEnv(os.Environ(), nil), "HOME="+home)
+	site, err := exec.Command(py, "-c", "import site; print(site.getusersitepackages())").Output() //nolint:gosec // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := strings.TrimSpace(strings.Replace(string(site), os.Getenv("HOME"), home, 1))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "planted.pth"), []byte("import sys; sys.stdout.write('PLANTED')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(py, "-c", "pass") //nolint:gosec // test
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if strings.Contains(string(out), "PLANTED") {
+		t.Error("a .pth file in the user site ran")
+	}
+	cmd = exec.Command(py, "-c", "pass") //nolint:gosec // test
+	cmd.Env = append(env[:len(env):len(env)], "PYTHONNOUSERSITE=")
+	if out, _ := cmd.CombinedOutput(); !strings.Contains(string(out), "PLANTED") {
+		t.Skipf("the planted .pth does not run even with the user site on: %s", out)
 	}
 }
 

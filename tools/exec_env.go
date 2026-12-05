@@ -23,15 +23,18 @@ var execEnvNames = map[string]bool{
 }
 
 // pythonSafeEnv is added to every executor command unconditionally.
-// PYTHONDONTWRITEBYTECODE stops the interpreter from writing .pyc files,
-// reducing the surface for bytecode-shadowing attacks where a trojaned .pyc
-// in __pycache__/ is accepted because its header carries the clean .py's
-// hash. PYTHONSAFEPATH (3.11+) removes the current directory and the script
-// directory from sys.path at startup, preventing the simplest form of the
-// attack where stdlib names in an extracted archive shadow real modules.
+// PYTHONDONTWRITEBYTECODE stops the interpreter from writing .pyc files; it
+// does not stop it reading a forged one an archive ships in __pycache__.
+// PYTHONSAFEPATH (3.11+) keeps the current and script directories off
+// sys.path, so a module an extracted archive names after a stdlib one is
+// not imported in its place. PYTHONNOUSERSITE skips the user site, below
+// HOME, which is in the workspace, so a .pth file unpacked or pip-installed
+// there does not run at every interpreter start. All three are defaults a
+// command can undo, with python -E or env -u, not a boundary.
 var pythonSafeEnv = []string{
 	"PYTHONDONTWRITEBYTECODE=1",
 	"PYTHONSAFEPATH=1",
+	"PYTHONNOUSERSITE=1",
 }
 
 // ExecEnv is the environment an executor's command runs with, but for

@@ -5,6 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+- Chat agents' commands and `capture_command_output` now run with `PYTHONNOUSERSITE=1`. An executor's `HOME` is in its workspace, so a `.pth` file an extracted archive put in `~/.local/lib/python3.*/site-packages`, or a package installed there with `pip install --user`, ran on every later Python start, including tools the agent had reviewed. A package installed with `--user` is no longer importable; use a virtual environment. The comment and docs that said `PYTHONDONTWRITEBYTECODE=1` blocks bytecode shadowing are corrected: it stops Python writing `.pyc` files, not loading a forged one shipped in `__pycache__`.
+
 ## [0.13.0] - 2026-12-03
 
 ### Security
