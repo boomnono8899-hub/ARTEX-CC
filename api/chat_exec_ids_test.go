@@ -13,6 +13,7 @@ import (
 
 func execRunner(t *testing.T, dataDir string, base int) *Runner {
 	t.Helper()
+	noPycachePrefix(t)
 	if err := os.MkdirAll(filepath.Join(dataDir, "chat-mcp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +226,33 @@ func TestAddExecAccountKeepsExistingIDs(t *testing.T) {
 	}
 	if p, _ := os.ReadFile(passwd); !strings.HasSuffix(string(p), "/bin/sh\nartex-exec-10004:x:10004:10003:ARTEX chat executor:/ws:/sbin/nologin\n") {
 		t.Errorf("passwd without a final newline = %q", p)
+	}
+}
+
+func noPycachePrefix(t *testing.T) {
+	orig := pycachePrefix
+	pycachePrefix = filepath.Join(t.TempDir(), "no-pycache-prefix")
+	t.Cleanup(func() { pycachePrefix = orig })
+}
+
+func TestChownWorkspaceSurvivesPycacheFailure(t *testing.T) {
+	lchown = func(string, int, int) error { return nil }
+	t.Cleanup(func() { lchown = os.Lchown })
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	r := execRunner(t, dir, os.Getuid())
+	ws := filepath.Join(dir, chatWorkspacesDir, "conv")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pycachePrefix = t.TempDir()
+	parent := filepath.Join(pycachePrefix, filepath.Dir(ws))
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(parent, "x.pyc"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.chownWorkspace("conv", ws); err != nil {
+		t.Errorf("a pycache failure stopped the conversation: %v", err)
 	}
 }

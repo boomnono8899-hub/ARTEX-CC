@@ -99,6 +99,14 @@ RUN set -eux; \
     && setcap cap_net_raw+eip /usr/bin/nmap \
     && apk del .pentest-build-deps \
     && rm -rf /root/.cache /root/.cargo /tmp/*
+# Executors run Python with PYTHONPYCACHEPREFIX here, so it never reads a
+# __pycache__ a target archive ships; prebuilding the system modules keeps it
+# from compiling them on every start. compileall's -j workers do not inherit
+# -X pycache_prefix, so it runs in one process.
+RUN if command -v python3 >/dev/null; then \
+      python3 -X pycache_prefix=/usr/local/lib/artex-pycache -m compileall -q \
+        $(python3 -c 'import sysconfig; print(" ".join(sorted({sysconfig.get_path(p) for p in ("stdlib", "platstdlib", "purelib", "platlib")})))'); \
+    fi
 
 WORKDIR /app
 COPY --from=build /out/artex-cc /app/artex-cc

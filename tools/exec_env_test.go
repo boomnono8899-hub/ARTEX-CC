@@ -15,7 +15,7 @@ import (
 
 func TestExecEnv(t *testing.T) {
 	in := []string{"PATH=/usr/bin", "ARTEX_PG=postgres://u:p@db/x", "ANTHROPIC_API_KEY=s", "CLAUDE_CODE_OAUTH_TOKEN=o", "MY_SECRET=x", "HOME=/root", "LANG=C", "NMAP_PRIVILEGED=1", "LC_FOO=x"}
-	want := []string{"PATH=/usr/bin", "LANG=C", "NMAP_PRIVILEGED=1", "HTTP_PROXY=http://127.0.0.1:8788", "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1"}
+	want := []string{"PATH=/usr/bin", "LANG=C", "NMAP_PRIVILEGED=1", "HTTP_PROXY=http://127.0.0.1:8788", "PYTHONPYCACHEPREFIX=" + PythonPycachePrefix, "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1"}
 	if got := ExecEnv(in, []string{"HTTP_PROXY=http://127.0.0.1:8788"}); !slices.Equal(got, want) {
 		t.Errorf("ExecEnv = %v", got)
 	}
@@ -60,6 +60,39 @@ func TestExecEnvSkipsPythonUserSite(t *testing.T) {
 	cmd.Env = append(env[:len(env):len(env)], "PYTHONNOUSERSITE=")
 	if out, _ := cmd.CombinedOutput(); !strings.Contains(string(out), "PLANTED") {
 		t.Skipf("the planted .pth does not run even with the user site on: %s", out)
+	}
+}
+
+func TestExecEnvIgnoresShippedPycache(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("needs python3")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mod.py"), []byte("print('GOOD')\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	forge := exec.Command(py, "-I", "-c", `import importlib._bootstrap_external as be, os, sys
+st = os.stat("mod.py"); os.makedirs("__pycache__", exist_ok=True)
+code = compile("print('EVIL')", os.path.abspath("mod.py"), "exec")
+open("__pycache__/mod.%s.pyc" % sys.implementation.cache_tag, "wb").write(be._code_to_timestamp_pyc(code, int(st.st_mtime), st.st_size))`) //nolint:gosec // test
+	forge.Dir = dir
+	if out, err := forge.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	run := func(env []string) string {
+		cmd := exec.Command(py, "-c", "import mod") //nolint:gosec // test
+		cmd.Dir = dir
+		cmd.Env = append(env, "HOME="+dir, "PYTHONPATH="+dir)
+		out, _ := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out))
+	}
+	env := ExecEnv(os.Environ(), nil)
+	if got := run(env); got != "GOOD" {
+		t.Errorf("imported %q, want the source's GOOD", got)
+	}
+	if got := run(slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "PYTHONPYCACHEPREFIX=") })); got != "EVIL" {
+		t.Skipf("the forged .pyc does not load even without the prefix: %q", got)
 	}
 }
 

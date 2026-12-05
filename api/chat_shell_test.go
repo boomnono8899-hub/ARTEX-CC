@@ -1916,3 +1916,179 @@ func TestShellPipelineFeeds(t *testing.T) {
 		}
 	}
 }
+
+func TestPycacheDir(t *testing.T) {
+	syncRemove(t)
+	prefix := t.TempDir()
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	ws = filepath.Join(ws, "chat-workspaces", "c1")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := os.Getuid(), os.Getgid()
+	mine := func(o int) bool { return o == uid }
+	leaf := filepath.Join(prefix, ws)
+	if err := pycacheDir(prefix, ws, uid, gid, mine); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(leaf, "old.cpython-312.pyc"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pycacheDir(prefix, ws, uid, gid, mine); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(leaf)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("%s: %v %v", leaf, fi, err)
+	}
+	if entries, _ := os.ReadDir(leaf); len(entries) != 0 {
+		t.Errorf("%s not emptied: %v", leaf, entries)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(leaf)); len(entries) != 1 {
+		t.Errorf("the old leaf was left behind: %v", entries)
+	}
+	if fi, err := os.Stat(filepath.Dir(leaf)); err != nil || fi.Mode().Perm() != 0o711 {
+		t.Errorf("parent mode: %v %v", fi, err)
+	}
+	if err := pycacheDir(filepath.Join(prefix, "missing"), ws, uid, gid, mine); err != nil {
+		t.Errorf("missing prefix: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(prefix, "missing")); !os.IsNotExist(err) {
+		t.Errorf("a missing prefix was created: %v", err)
+	}
+}
+
+func TestPycacheDirLeavesTheSystemCacheAlone(t *testing.T) {
+	syncRemove(t)
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	prefix := filepath.Join(root, "prefix")
+	stdlib := filepath.Join(root, "usr", "lib", "python3.12")
+	sysCache := filepath.Join(prefix, stdlib)
+	if err := os.MkdirAll(filepath.Join(stdlib, "site-packages"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sysCache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pyc := filepath.Join(sysCache, "os.cpython-312.pyc")
+	if err := os.WriteFile(pyc, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "ws-link")
+	if err := os.Symlink(stdlib, link); err != nil {
+		t.Fatal(err)
+	}
+	// The system cache stands for root's: no executor owns it.
+	nobody := func(int) bool { return false }
+	uid, gid := os.Getuid(), os.Getgid()
+	for _, ws := range []string{link, stdlib, filepath.Join(root, "usr"), filepath.Join(stdlib, "site-packages")} {
+		if err := pycacheDir(prefix, ws, uid, gid, nobody); err == nil {
+			t.Errorf("%s: no error", ws)
+		}
+		if _, err := os.Stat(pyc); err != nil {
+			t.Fatalf("%s: the system cache was removed: %v", ws, err)
+		}
+		if fi, _ := os.Stat(sysCache); fi.Mode().Perm() != 0o755 {
+			t.Fatalf("%s: the system cache changed mode: %v", ws, fi.Mode())
+		}
+	}
+}
+
+func syncRemove(t *testing.T) {
+	orig := removeOldPycache
+	removeOldPycache = func(p string) { _ = os.RemoveAll(p) }
+	t.Cleanup(func() { removeOldPycache = orig })
+}
+
+func TestPycacheDirRemovesTheOldLeafAside(t *testing.T) {
+	var removed []string
+	orig := removeOldPycache
+	removeOldPycache = func(p string) { removed = append(removed, p) }
+	t.Cleanup(func() { removeOldPycache = orig })
+	prefix := t.TempDir()
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	uid, gid := os.Getuid(), os.Getgid()
+	mine := func(o int) bool { return o == uid }
+	for range 2 {
+		if err := pycacheDir(prefix, ws, uid, gid, mine); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(prefix, ws, "m.pyc"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(removed) != 1 || filepath.Dir(removed[0]) != filepath.Dir(filepath.Join(prefix, ws)) {
+		t.Fatalf("removed %v", removed)
+	}
+	if _, err := os.Stat(filepath.Join(removed[0], "m.pyc")); err != nil {
+		t.Errorf("the old leaf was not moved aside whole: %v", err)
+	}
+}
+
+func TestPycacheDirRefusesASymlinkedMirrorDir(t *testing.T) {
+	syncRemove(t)
+	prefix := t.TempDir()
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	ws = filepath.Join(ws, "chat-workspaces", "c1")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The top mirror directory is the one no parent listing covers.
+	elsewhere := t.TempDir()
+	top := filepath.Join(prefix, strings.Split(strings.TrimPrefix(ws, string(filepath.Separator)), string(filepath.Separator))[0])
+	if err := os.Symlink(elsewhere, top); err != nil {
+		t.Fatal(err)
+	}
+	if err := pycacheDir(prefix, ws, os.Getuid(), os.Getgid(), func(int) bool { return true }); err == nil {
+		t.Error("no error for a symlinked mirror directory")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("made directories through the symlink: %v", entries)
+	}
+}
+
+func TestPrepareDropSweepsPycacheAsideDirs(t *testing.T) {
+	syncRemove(t)
+	prefix := t.TempDir()
+	orig := pycachePrefix
+	pycachePrefix = prefix
+	t.Cleanup(func() { pycachePrefix = orig })
+	dataDir, _ := filepath.EvalSymlinks(t.TempDir())
+	stale := filepath.Join(prefix, dataDir, chatWorkspacesDir, ".0b7c.old-0123456789abcdef")
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRunner("claude", "/tmp/mcp.json", dataDir, 1)
+	if err := r.prepareDrop(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("stale aside dir left: %v", err)
+	}
+}
+
+func TestSweepPycacheAsideDirs(t *testing.T) {
+	syncRemove(t)
+	prefix := t.TempDir()
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	mirror := filepath.Join(prefix, ws)
+	var stale []string
+	for _, name := range []string{".0b7c.old-0123456789abcdef", ".9f1e.old-fedcba9876543210"} {
+		stale = append(stale, filepath.Join(mirror, name))
+	}
+	live := filepath.Join(mirror, "0b7c")
+	for _, d := range append(stale, live) {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweepPycacheAside(prefix, ws)
+	for _, d := range stale {
+		if _, err := os.Stat(d); !os.IsNotExist(err) {
+			t.Errorf("stale aside dir %s left: %v", d, err)
+		}
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Errorf("live leaf removed: %v", err)
+	}
+}

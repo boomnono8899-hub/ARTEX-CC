@@ -22,16 +22,25 @@ var execEnvNames = map[string]bool{
 	"CLAUDECODE": true, "CLAUDE_CODE_ENTRYPOINT": true,
 }
 
+// PythonPycachePrefix is where executors' Python reads and writes bytecode
+// instead of a __pycache__ next to the source. It is root-owned, and the
+// Docker image prebuilds the system modules into it; elsewhere it may not
+// exist, so Python compiles them on each start, slower but still never
+// reading a __pycache__ a target archive shipped.
+const PythonPycachePrefix = "/usr/local/lib/artex-pycache"
+
 // pythonSafeEnv is added to every executor command unconditionally.
-// PYTHONDONTWRITEBYTECODE stops the interpreter from writing .pyc files; it
-// does not stop it reading a forged one an archive ships in __pycache__.
-// PYTHONSAFEPATH (3.11+) keeps the current and script directories off
-// sys.path, so a module an extracted archive names after a stdlib one is
-// not imported in its place. PYTHONNOUSERSITE skips the user site, below
-// HOME, which is in the workspace, so a .pth file unpacked or pip-installed
-// there does not run at every interpreter start. All three are defaults a
-// command can undo, with python -E or env -u, not a boundary.
+// PYTHONPYCACHEPREFIX keeps Python from loading a forged .pyc an archive
+// ships in __pycache__, and PYTHONDONTWRITEBYTECODE from writing any outside
+// an explicit py_compile. PYTHONSAFEPATH (3.11+) keeps the current and
+// script directories off sys.path, so a module an extracted archive names
+// after a stdlib one is not imported in its place. PYTHONNOUSERSITE skips
+// the user site, below HOME, which is in the workspace, so a .pth file
+// unpacked or pip-installed there does not run at every interpreter start.
+// All are defaults a command can undo, with python -E or env -u, not a
+// boundary, and none stops a sourceless .pyc or a .pyc in a zip on sys.path.
 var pythonSafeEnv = []string{
+	"PYTHONPYCACHEPREFIX=" + PythonPycachePrefix,
 	"PYTHONDONTWRITEBYTECODE=1",
 	"PYTHONSAFEPATH=1",
 	"PYTHONNOUSERSITE=1",

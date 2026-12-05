@@ -1274,7 +1274,7 @@ func ListensOnLoopback6(ctx context.Context, listen string, lookup func(context.
 }
 
 func processAlive(pid int) bool {
-	_, err := os.Stat("/proc/" + strconv.Itoa(pid))
+	_, err := os.Stat("/proc/" + strconv.Itoa(pid)) //nolint:gosec // an integer pid keeps the path under /proc
 	return err == nil
 }
 
