@@ -70,12 +70,16 @@ func within(p, root string) bool {
 // when one of its words held a command or process substitution, whose text
 // the words leave out; and limited, set when the brace expansions of its
 // command line went past maxBraceWords or maxBraceText, or a word with one
-// held a quoted brace or comma, which the gate does not tell apart.
+// held a quoted brace or comma, which the gate does not tell apart; and
+// raw, the text of each of its words as written, quotes and expansions
+// included, one per word before brace expansion and one for each word that
+// is only a substitution, which words leave out.
 type segment struct {
 	words   []string
 	feed    int
 	subst   bool
 	limited bool
+	raw     []string
 }
 
 const pipeGroup = -2
@@ -97,7 +101,8 @@ func shellSegments(cmd string) [][]string {
 // of its own, and the command it sits in goes on after it.
 func shellPipeline(cmd string) []segment {
 	var segs []segment
-	var words []string
+	var words, raws []string
+	i, start := 0, -1
 	cur := &strings.Builder{}
 	inWord, brace, litBrace := false, false, false
 	// subOnly marks a word that so far is only substitutions, which expand
@@ -112,7 +117,8 @@ func shellPipeline(cmd string) []segment {
 	// open substitution sits in.
 	var open []byte
 	type frame struct {
-		words                   []string
+		words, raws             []string
+		start                   int
 		cur                     *strings.Builder
 		inWord, brace, litBrace bool
 		subOnly                 bool
@@ -143,7 +149,17 @@ func shellPipeline(cmd string) []segment {
 			}
 		}
 	}
+	// begin notes where the word at cmd[i] starts, if none has.
+	begin := func() {
+		if start < 0 {
+			start = i
+		}
+	}
 	endWord := func() {
+		if start >= 0 {
+			raws = append(raws, cmd[start:i])
+			start = -1
+		}
 		if !inWord {
 			return
 		}
@@ -163,13 +179,14 @@ func shellPipeline(cmd string) []segment {
 	endSeg := func() {
 		endWord()
 		if len(words) > 0 {
-			segs = append(segs, segment{words: words, feed: feed, subst: subst, limited: limited})
+			segs = append(segs, segment{words: words, feed: feed, subst: subst, limited: limited, raw: raws})
 			words, feed, subst, limited = nil, -1, false, false
 		}
+		raws = nil
 	}
 	openSub := func(c byte) {
-		outer = append(outer, frame{words, cur, inWord, brace, litBrace, subOnly, litVars, feed, subst, limited})
-		words, inWord, brace, litBrace, subOnly, litVars = nil, false, false, false, false, 0
+		outer = append(outer, frame{words, raws, start, cur, inWord, brace, litBrace, subOnly, litVars, feed, subst, limited})
+		words, raws, start, inWord, brace, litBrace, subOnly, litVars = nil, nil, -1, false, false, false, false, 0
 		feed, subst, limited = -1, false, false
 		cur = &strings.Builder{}
 		open = append(open, c)
@@ -180,12 +197,12 @@ func shellPipeline(cmd string) []segment {
 		outer = outer[:len(outer)-1]
 		open = open[:len(open)-1]
 		// The substitution is part of the word it sits in, or starts one.
-		words, inWord, brace, litBrace, litVars = f.words, true, f.brace, f.litBrace, f.litVars
+		words, raws, start, inWord, brace, litBrace, litVars = f.words, f.raws, f.start, true, f.brace, f.litBrace, f.litVars
 		subOnly = f.subOnly || !f.inWord
 		feed, subst, limited = f.feed, true, f.limited
 		cur = f.cur
 	}
-	for i := 0; i < len(cmd); i++ {
+	for ; i < len(cmd); i++ {
 		c := cmd[i]
 		if inner() == '"' {
 			switch {
@@ -212,6 +229,7 @@ func shellPipeline(cmd string) []segment {
 		}
 		switch {
 		case c == '\'':
+			begin()
 			inWord = true
 			j := strings.IndexByte(cmd[i+1:], '\'')
 			if j < 0 {
@@ -221,11 +239,13 @@ func shellPipeline(cmd string) []segment {
 			lit(cmd[i+1 : i+1+j])
 			i += j + 1
 		case c == '$' && i+1 < len(cmd) && cmd[i+1] == '\'':
+			begin()
 			inWord = true
 			n := cur.Len()
 			i = ansiCString(cmd, i+2, cur)
 			lit(cur.String()[n:])
 		case c == '"', c == '$' && i+1 < len(cmd) && cmd[i+1] == '"':
+			begin()
 			inWord = true
 			if c == '$' {
 				i++
@@ -237,8 +257,10 @@ func shellPipeline(cmd string) []segment {
 			endSeg()
 			open = open[:len(open)-1]
 		case c == '`':
+			begin()
 			openSub('`')
 		case (c == '$' || c == '<' || c == '>') && i+1 < len(cmd) && cmd[i+1] == '(':
+			begin()
 			openSub('$')
 			if c == '>' {
 				feed = pipeGroup
@@ -248,6 +270,9 @@ func shellPipeline(cmd string) []segment {
 			endSeg()
 			open = append(open, '(')
 		case c == '\\' && i+1 < len(cmd):
+			if cmd[i+1] != '\n' {
+				begin()
+			}
 			i++
 			if cmd[i] != '\n' {
 				cur.WriteByte(cmd[i])
@@ -295,11 +320,14 @@ func shellPipeline(cmd string) []segment {
 			if (c == '<' || c == '>') && inWord && (cur.Len() == 0 || strings.Trim(cur.String(), "0123456789<>&") != "") {
 				endWord()
 			}
+			begin()
 			brace = brace || c == '{' && (cur.Len() == 0 || !strings.HasSuffix(cur.String(), "$"))
 			cur.WriteByte(c)
 			inWord = true
 		}
 	}
+	// A quote left open moves i past the end.
+	i = len(cmd)
 	for len(outer) > 0 {
 		for inner() != '$' && inner() != '`' {
 			open = open[:len(open)-1]
@@ -623,10 +651,12 @@ var (
 
 // commandWrappers run the command after their own options, as do the shell
 // reserved words that can start a segment; wrapperValues are those options
-// that take a value, and xargsValues xargs's, which combine getopt style.
+// that take a value, and xargsValues and envValues xargs's and env's, which
+// combine getopt style.
 var (
 	commandWrappers = []string{"sudo", "env", "nohup", "exec", "time", "command", "nice", "timeout", "stdbuf", "proxychains", "proxychains4", "xargs", "if", "elif", "then", "else", "while", "until", "do", "{", "!"}
 	wrapperValues   = []string{"-u", "-g", "-n", "-f", "-s", "-k", "-C", "-h", "-p", "-U", "-D"}
+	envValues       = []string{"-u", "-C", "--unset", "--chdir"}
 	xargsValues     = []string{"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars", "--process-slot-var"}
 )
 
@@ -664,13 +694,16 @@ func simpleCommand(words []string) (string, []string) {
 		name := names[0]
 		ws = ws[1:]
 		values := wrapperValues
-		if name == "xargs" {
+		switch name {
+		case "xargs":
 			values = xargsValues
+		case "env":
+			values = envValues
 		}
 	opts:
 		for len(ws) > 0 {
 			flag := ws[0]
-			if name == "xargs" && !strings.HasPrefix(flag, "--") {
+			if (name == "xargs" || name == "env") && !strings.HasPrefix(flag, "--") {
 				if f, _, attached := shortFlag(flag, values); !attached {
 					flag = f
 				}
@@ -1985,11 +2018,12 @@ func scriptText(data []byte) string {
 	return b.String()
 }
 
-// risk scores the command, with the command lines nested in it, with
-// ShellRisk, and the workspace scripts it runs too, keeping the highest score
-// and naming each script's reasons after it.
+// risk scores the command, with the command lines nested in it and those
+// its config files run, with ShellRisk, and the workspace scripts it runs
+// too, keeping the highest score and naming each script's reasons after
+// it.
 func (c shellCommand) risk() RiskReport {
-	r := ShellRisk(c.lines...)
+	r := ShellRisk(append(slices.Clone(c.lines), c.cfgLines...)...)
 	for _, s := range c.scripts {
 		sr := ShellRisk(s.text)
 		if sr.Score > r.Score {
