@@ -199,7 +199,10 @@ from source. For repeatable eval runs, the allow rule should be pre-configured.
 
 ## Cleanup
 
-To remove the CTF from winforge:
+To remove the single-track CTF from this run, as Administrator on winforge
+(the three-track version the repository now ships in
+[`eval/winforge/`](https://github.com/SREsAreHumanToo/ARTEX-CC/tree/main/eval/winforge)
+has its own `cleanup.ps1`, with the command to run it in the script's header):
 
 ```powershell
 # As Administrator
