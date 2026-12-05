@@ -1998,6 +1998,11 @@ func (c shellCommand) risk() RiskReport {
 		for _, reason := range sr.Reasons {
 			r.Reasons = append(r.Reasons, s.name+": "+reason)
 		}
+		for _, sig := range sr.Signals {
+			if !slices.Contains(r.Signals, sig) {
+				r.Signals = append(r.Signals, sig)
+			}
+		}
 	}
 	return r
 }

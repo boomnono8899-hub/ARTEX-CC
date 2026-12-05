@@ -1,4 +1,4 @@
-export type RuleScope = 'tool_name' | 'input' | 'risk'
+export type RuleScope = 'tool_name' | 'input' | 'risk' | 'signal'
 export type RuleAction = 'allow' | 'ask' | 'deny'
 export type ApprovalStatus = 'pending' | 'approved' | 'denied' | 'expired'
 

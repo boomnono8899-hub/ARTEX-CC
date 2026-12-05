@@ -26,6 +26,7 @@ var artexPaths = []string{
 	"setup-token.json",
 	"approvals.json",
 	"intercept_rules.json",
+	"intercept_seeds.json",
 	"chat-mcp",
 }
 

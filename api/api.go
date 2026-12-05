@@ -11,6 +11,8 @@ import (
 )
 
 type API struct {
+	seedReadLog   seedLog
+	seedWriteLog  seedLog
 	store         tools.Store
 	traffic       *traffic.Traffic
 	taskID        int64

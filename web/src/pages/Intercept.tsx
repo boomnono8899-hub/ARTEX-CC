@@ -127,15 +127,17 @@ function RuleDialog({
               value={pattern}
               onChange={e => setPattern(e.target.value)}
               className="font-mono"
-              placeholder={scope === 'risk' ? 'high' : scope === 'input' ? 'rm -rf' : 'Bash or mcp__artex__*'}
+              placeholder={scope === 'risk' ? 'high' : scope === 'signal' ? 'deserialization,pip-index' : scope === 'input' ? 'rm -rf' : 'Bash or mcp__artex__*'}
               required
             />
             <p className="text-xs text-muted-foreground">
               {scope === 'risk'
                 ? 'low, medium or high: matches shell commands at that risk or above.'
-                : scope === 'input'
-                  ? 'Text a shell command, or any other tool\'s JSON input, contains.'
-                  : 'Exact tool name or glob.'}
+                : scope === 'signal'
+                  ? 'Risk signal names, comma-separated: matches shell commands that trip any of them.'
+                  : scope === 'input'
+                    ? 'Text a shell command, or any other tool\'s JSON input, contains.'
+                    : 'Exact tool name or glob.'}
             </p>
           </div>
           <div className="grid grid-cols-2 gap-4">
@@ -149,6 +151,7 @@ function RuleDialog({
                   <SelectItem value="tool_name">tool_name</SelectItem>
                   <SelectItem value="input">input</SelectItem>
                   <SelectItem value="risk">risk</SelectItem>
+                  <SelectItem value="signal">signal</SelectItem>
                 </SelectContent>
               </SelectRoot>
             </div>

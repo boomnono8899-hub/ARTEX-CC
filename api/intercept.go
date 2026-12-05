@@ -5,9 +5,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +18,7 @@ import (
 
 const (
 	interceptRulesPath = "intercept_rules.json"
+	seedsPath          = "intercept_seeds.json"
 	approvalsPath      = "approvals.json"
 	approvalsTopic     = "approvals"
 )
@@ -69,6 +73,29 @@ func newInterceptID(prefix string) string {
 
 var highRiskSeed = InterceptRule{Pattern: riskHigh, Scope: "risk", Action: "ask", Description: "Require approval for high-risk shell commands"}
 
+// untrustedCodeSeed asks before the signals that alone only reach medium
+// risk but run code a target supplied: loading its data or its packages.
+var untrustedCodeSeed = InterceptRule{
+	Pattern:     "deserialization,unsafe-yaml,pip-index,npm-registry,pythonpath,sys-path,python-startup,nuclei-code,nuclei-remote-templates",
+	Scope:       "signal",
+	Action:      "ask",
+	Description: "Require approval for shell commands that load untrusted code or data",
+}
+
+// seedMigrations names the seed rules added after the first seed, each
+// added once to an existing rule file and recorded in seedsPath, so a rule
+// the operator deletes stays deleted.
+var seedMigrations = []struct {
+	name string
+	rule InterceptRule
+}{
+	{"untrusted-code-ask", untrustedCodeSeed},
+}
+
+type appliedSeeds struct {
+	Applied []string `json:"applied"`
+}
+
 // isOldBashSeed matches the seed rule from before rules were enforced, which
 // would have made every shell command wait for approval.
 func isOldBashSeed(r InterceptRule) bool {
@@ -79,6 +106,7 @@ func seedRules() []InterceptRule {
 	now := time.Now().UTC()
 	seeds := []InterceptRule{
 		highRiskSeed,
+		untrustedCodeSeed,
 		{Pattern: "mcp__artex__dismiss_finding", Scope: "tool_name", Action: "deny", Description: "Block auto-dismissing findings"},
 		{Pattern: "mcp__artex__*", Scope: "tool_name", Action: "allow", Description: "Allow all ARTEX tools by default"},
 	}
@@ -95,10 +123,18 @@ func (a *API) loadRules() ([]InterceptRule, error) {
 	err := a.files.ReadJSON(interceptRulesPath, &rules)
 	if errors.Is(err, os.ErrNotExist) {
 		rules = seedRules()
-		return rules, a.files.WriteJSON(interceptRulesPath, rules)
+		if err := a.files.WriteJSON(interceptRulesPath, rules); err != nil {
+			return nil, err
+		}
+		var seeds appliedSeeds
+		for _, m := range seedMigrations {
+			seeds.Applied = append(seeds.Applied, m.name)
+		}
+		a.writeSeeds(seeds)
+		return rules, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", interceptRulesPath, err)
 	}
 	if rules == nil {
 		rules = []InterceptRule{}
@@ -110,10 +146,90 @@ func (a *API) loadRules() ([]InterceptRule, error) {
 			migrated = true
 		}
 	}
+	var seeds appliedSeeds
+	seeded, skip := false, false
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch err := a.files.ReadJSON(seedsPath, &seeds); {
+	case err == nil || errors.Is(err, os.ErrNotExist):
+		a.seedReadLog.clear()
+	case errors.As(err, &syntaxErr) || errors.As(err, &typeErr):
+		// Failing here would block every chat tool call, and starting from an
+		// empty record could bring back a seed the operator deleted, so a
+		// record that reads but does not parse counts as every seed applied.
+		a.seedReadLog.error("intercept: corrupt seed record, treating every seed rule as applied and rewriting it", err)
+		seeds.Applied = nil
+		for _, m := range seedMigrations {
+			seeds.Applied = append(seeds.Applied, m.name)
+		}
+		seeded = true
+	default:
+		// A read error may pass, so leave the record as it is and try again
+		// on the next load.
+		a.seedReadLog.error("intercept: cannot read the seed record; seed rules are not added until it can be read", err)
+		skip = true
+	}
+	for _, m := range seedMigrations {
+		if skip {
+			break
+		}
+		if slices.Contains(seeds.Applied, m.name) {
+			continue
+		}
+		seeds.Applied = append(seeds.Applied, m.name)
+		seeded = true
+		if slices.ContainsFunc(rules, func(r InterceptRule) bool {
+			return r.Pattern == m.rule.Pattern && r.Scope == m.rule.Scope && r.Action == m.rule.Action
+		}) {
+			continue
+		}
+		r := m.rule
+		r.ID, r.Enabled, r.CreatedAt = newInterceptID("r"), true, time.Now().UTC()
+		rules = append(rules, r)
+		migrated = true
+	}
 	if migrated {
-		return rules, a.files.WriteJSON(interceptRulesPath, rules)
+		if err := a.files.WriteJSON(interceptRulesPath, rules); err != nil {
+			return nil, err
+		}
+	}
+	if seeded {
+		a.writeSeeds(seeds)
 	}
 	return rules, nil
+}
+
+func (a *API) writeSeeds(seeds appliedSeeds) {
+	if err := a.files.WriteJSON(seedsPath, seeds); err != nil {
+		a.seedWriteLog.error("intercept: cannot record applied seed rules; a seed rule deleted later may come back", err)
+		return
+	}
+	a.seedWriteLog.clear()
+}
+
+// seedLog logs a problem with the seed record once while it lasts: every
+// load retries, and the same message and error again logs nothing, but a
+// different one logs again, as does the same one after clear, which a
+// clean read calls for the read log and only a successful write for the
+// write log, so a load that writes nothing does not end a write problem.
+type seedLog struct {
+	mu   sync.Mutex
+	last string
+}
+
+func (l *seedLog) error(msg string, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if key := msg + "\x00" + err.Error(); key != l.last {
+		l.last = key
+		slog.Error(msg, "file", seedsPath, "err", err)
+	}
+}
+
+func (l *seedLog) clear() {
+	l.mu.Lock()
+	l.last = ""
+	l.mu.Unlock()
 }
 
 func (a *API) handleListRules(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +252,8 @@ func applyRuleInput(w http.ResponseWriter, rule *InterceptRule, in ruleInput) bo
 		}
 	}
 	if in.Scope != nil {
-		if *in.Scope != "tool_name" && *in.Scope != "input" && *in.Scope != "risk" {
-			writeError(w, http.StatusBadRequest, "scope must be tool_name, input or risk")
+		if *in.Scope != "tool_name" && *in.Scope != "input" && *in.Scope != "risk" && *in.Scope != "signal" {
+			writeError(w, http.StatusBadRequest, "scope must be tool_name, input, risk or signal")
 			return false
 		}
 		rule.Scope = *in.Scope
@@ -160,6 +276,13 @@ func applyRuleInput(w http.ResponseWriter, rule *InterceptRule, in ruleInput) bo
 		if rule.Pattern != "" && riskRank(rule.Pattern) == 0 && rule.Pattern != riskLow {
 			writeError(w, http.StatusBadRequest, "a risk rule's pattern must be low, medium or high")
 			return false
+		}
+	case "signal":
+		for name := range strings.SplitSeq(rule.Pattern, ",") {
+			if !isRiskSignal(strings.TrimSpace(name)) {
+				writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown risk signal %q", strings.TrimSpace(name)))
+				return false
+			}
 		}
 	case "tool_name":
 		if _, err := path.Match(rule.Pattern, ""); err != nil {

