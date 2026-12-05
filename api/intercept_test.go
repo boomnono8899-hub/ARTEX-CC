@@ -670,6 +670,32 @@ func TestEvaluateRules(t *testing.T) {
 	}
 }
 
+func TestInputRuleMatchesDecodedStrings(t *testing.T) {
+	rule := func(p string) InterceptRule {
+		return InterceptRule{Pattern: p, Scope: "input", Action: "deny", Enabled: true}
+	}
+	write := func(content string) toolCall {
+		in, _ := json.Marshal(map[string]string{"file_path": `C:\loot\x.py`, "content": content})
+		return toolCall{ToolName: "Write", ToolInput: in}
+	}
+	for _, c := range []struct {
+		pattern string
+		call    toolCall
+		want    bool
+	}{
+		{`pickle.loads(open("`, write(`data = pickle.loads(open("x.pkl", "rb").read())`), true},
+		{"import pickle\npickle", write("import pickle\npickle.loads(b)"), true},
+		{`C:\loot`, write("x"), true},
+		{`"file_path"`, write("x"), true},
+		{"pickle", write("import json"), false},
+		{`"x.pkl"`, toolCall{ToolName: "Write", ToolInput: json.RawMessage(`{"content":`)}, false},
+	} {
+		if got := ruleMatches(rule(c.pattern), c.call, nil); got != c.want {
+			t.Errorf("%q on %s: %v, want %v", c.pattern, c.call.ToolInput, got, c.want)
+		}
+	}
+}
+
 func TestOldBashSeedMigrates(t *testing.T) {
 	a := New(&mockStore{}, nil, 1, 1, WithDataDir(t.TempDir()))
 	old := []InterceptRule{
@@ -1093,6 +1119,27 @@ func TestShellRiskReadsUnquotedWords(t *testing.T) {
 	}
 	if r := ShellRisk(`ls -la "my dir" 'a b'`); r.Score != shellRiskBase {
 		t.Errorf("plain command scored: %+v", r)
+	}
+}
+
+func TestEvaluateRulesDecodesInputOnce(t *testing.T) {
+	decodes := 0
+	orig := decodeInputStrings
+	decodeInputStrings = func(in json.RawMessage) []string {
+		decodes++
+		return orig(in)
+	}
+	t.Cleanup(func() { decodeInputStrings = orig })
+	var rules []InterceptRule
+	for _, p := range []string{"a\"b", "x\\y", "none", "other"} {
+		rules = append(rules, InterceptRule{Pattern: p, Scope: "input", Action: "ask", Enabled: true})
+	}
+	in := json.RawMessage(`{"file_path":"x\\y","content":"a\"b"}`)
+	if got, _ := evaluateRules(rules, toolCall{ToolName: "Write", ToolInput: in}, nil); got != "ask" {
+		t.Fatalf("got %s", got)
+	}
+	if decodes != 1 {
+		t.Errorf("decoded the input %d times for one call", decodes)
 	}
 }
 

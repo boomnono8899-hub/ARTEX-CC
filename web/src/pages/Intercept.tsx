@@ -136,7 +136,7 @@ function RuleDialog({
                 : scope === 'signal'
                   ? 'Risk signal names, comma-separated: matches shell commands that trip any of them.'
                   : scope === 'input'
-                    ? 'Text a shell command, or any other tool\'s JSON input, contains.'
+                    ? 'Text a shell command contains, or any other tool\'s JSON input or a decoded string in it, so a quote or backslash matches as typed.'
                     : 'Exact tool name or glob.'}
             </p>
           </div>

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -548,6 +549,25 @@ type toolCall struct {
 	ToolName     string          `json:"tool_name"`
 	ToolInput    json.RawMessage `json:"tool_input"`
 	Cwd          string          `json:"cwd,omitempty"`
+
+	decoded *decodedInput
+}
+
+// decodedInput holds a call's decoded JSON strings, so the rules of one
+// call decode its input, up to 1 MiB, once.
+type decodedInput struct {
+	done bool
+	strs []string
+}
+
+func (c toolCall) inputStrings() []string {
+	if c.decoded == nil {
+		return decodeInputStrings(c.ToolInput)
+	}
+	if !c.decoded.done {
+		c.decoded.strs, c.decoded.done = decodeInputStrings(c.ToolInput), true
+	}
+	return c.decoded.strs
 }
 
 // command is the shell command of a Bash or capture_command_output call:
@@ -584,10 +604,11 @@ func (c toolCall) ambiguousCommand() bool {
 
 // ruleMatches reports whether an enabled rule applies to the call. A
 // tool_name pattern is a glob on the tool name; an input pattern is a
-// substring of a shell command, or of any other tool's JSON input; a risk
-// pattern is the lowest shell risk level it covers; a signal pattern is a
-// comma-separated list of risk signal names, any of which the command
-// matches.
+// substring of a shell command, or of any other tool's JSON input or one of
+// the decoded strings in it, since JSON escapes a quote, backslash or
+// newline the pattern holds as written; a risk pattern is the lowest shell
+// risk level it covers; a signal pattern is a comma-separated list of risk
+// signal names, any of which the command matches.
 func ruleMatches(rule InterceptRule, call toolCall, risk *RiskReport) bool {
 	if !rule.Enabled {
 		return false
@@ -600,7 +621,9 @@ func ruleMatches(rule InterceptRule, call toolCall, risk *RiskReport) bool {
 		if cmd := call.command(); cmd != "" {
 			return strings.Contains(cmd, rule.Pattern)
 		}
-		return strings.Contains(string(call.ToolInput), rule.Pattern)
+		return strings.Contains(string(call.ToolInput), rule.Pattern) || slices.ContainsFunc(call.inputStrings(), func(s string) bool {
+			return strings.Contains(s, rule.Pattern)
+		})
 	case "risk":
 		return risk != nil && riskRank(risk.Level) >= riskRank(rule.Pattern)
 	case "signal":
@@ -611,6 +634,22 @@ func ruleMatches(rule InterceptRule, call toolCall, risk *RiskReport) bool {
 	return false
 }
 
+// decodeInputStrings returns every string in the JSON input, keys and
+// values.
+var decodeInputStrings = func(input json.RawMessage) []string {
+	var out []string
+	dec := json.NewDecoder(bytes.NewReader(input))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return out
+		}
+		if s, ok := tok.(string); ok {
+			out = append(out, s)
+		}
+	}
+}
+
 // evaluateRules returns the strictest action of the rules that match, deny
 // over ask over allow, and the rule that set it; allow with no rule when
 // none matches.
@@ -618,6 +657,9 @@ func evaluateRules(rules []InterceptRule, call toolCall, risk *RiskReport) (stri
 	rank := map[string]int{"allow": 0, "ask": 1, "deny": 2}
 	action := "allow"
 	var by *InterceptRule
+	if call.decoded == nil {
+		call.decoded = &decodedInput{}
+	}
 	for i := range rules {
 		if !ruleMatches(rules[i], call, risk) {
 			continue
