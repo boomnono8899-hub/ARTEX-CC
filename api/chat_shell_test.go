@@ -960,7 +960,7 @@ func TestReadGateFileAsExecutor(t *testing.T) {
 			if _, ok := readGateFile(cfg, ws, false); ok != c.want {
 				t.Errorf("read: got %v, want %v", ok, c.want)
 			}
-			if got := slices.Contains(newShellCommand("ssh -F "+cfg+" x", ws).targets(), "secret.example.com"); got != c.want {
+			if got := slices.Contains(newShellCommand("ssh -F "+shellQuote(cfg)+" x", ws).targets(), "secret.example.com"); got != c.want {
 				t.Errorf("host from the config file: got %v, want %v", got, c.want)
 			}
 		})
