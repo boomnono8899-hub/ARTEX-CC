@@ -80,6 +80,15 @@ test('dashboard and report label goals by their text', async ({ page }) => {
   await expect(page.getByRole('row', { name: /Goals met \/ total\s*1 \/ 3/ })).toBeVisible()
 })
 
+test('dashboard stat cards share one height', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/demo/')
+  const cards = page.locator('main .grid').first().locator('[data-slot=card]')
+  await expect(cards).toHaveCount(4)
+  const heights = await cards.evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().height)))
+  expect(new Set(heights).size).toBe(1)
+})
+
 test('intercept lists the seeded rules and a pending approval', async ({ page }) => {
   await page.goto('/demo/intercept')
   for (const rule of [

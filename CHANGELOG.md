@@ -32,6 +32,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A subagent's group in the web UI chat transcript now collapses when the subagent returns. It stayed open if it was open while the subagent ran, and only a group already finished when the transcript loaded started collapsed.
 - The web UI report and its Markdown export counted goals in a `proven` state, which goals never reach, so they always showed `0` met. They now count `met` goals, labeled "Goals met / total", and highlight met goals in the goal list.
 - The dashboard, Tasks overview, Coverage gaps and the report showed goals as `Goal #2` instead of their text, since they read fields `/api/engagement` does not send. The Markdown report export failed on any engagement with goals for the same reason.
+- The web UI dashboard's Assets, Findings and Graph cards were only as tall as their content, so the top row of cards was uneven next to Coverage. Cards in a row now share one height.
 
 ## [0.13.0] - 2026-12-03
 

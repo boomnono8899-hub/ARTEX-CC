@@ -47,7 +47,7 @@ function StatCard({
   children?: React.ReactNode
 }) {
   const card = (
-    <Card>
+    <Card className="h-full">
       <CardHeader>
         <div className="flex items-center gap-2">
           <Icon className="h-4 w-4 text-muted-foreground" />
