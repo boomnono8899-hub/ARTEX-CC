@@ -10,15 +10,15 @@ import toolStats from '../../data/tool-stats.json';
 ARTEX is a working MCP tool server for penetration testing. It exposes ARTEX's
 data model as tools Claude Code calls directly, with no separate LLM API key.
 
-**Lines of code:** ~37,000 Go, excluding tests.
+**Lines of code:** ~57,000 Go, excluding tests.
 
 **Tool count:** {toolStats.tools} registered tools in {toolStats.categories} categories.
 
-**Test count:** 1,800+ Go test functions across all packages.
+**Test count:** 2,300+ Go test functions across all packages.
 
 **What works today:**
 
-- **CLI:** `serve` (stdio and HTTP transports, `--web` for the web UI), `init` (creates engagement, schema, CA cert; `--dry-run` and `--format json`), `tools` (prints the tool catalog, `--json`, no database needed), `version` (with `--json`), `health` (PostgreSQL connectivity check, `--format json`, `--timeout`), `identity` (`issue`, `rotate` and `show` for signed client identity tokens), `web-info` (reprints the web UI startup banner from the data directory), `completion` (bash/zsh/fish). `--version` flag on all subcommands. `--timeout` for graceful shutdown. `ARTEX_PG` and `ARTEX_LISTEN` env var overrides.
+- **CLI:** `serve` (stdio and HTTP transports, `--web` for the web UI), `init` (creates engagement, schema, CA cert; `--dry-run` and `--format json`), `tools` (prints the tool catalog, `--json`, no database needed), `version` (with `--json`), `health` (PostgreSQL connectivity check, `--format json`, `--timeout`), `identity` (`issue`, `rotate` and `show` for signed client identity tokens, `proxy-tag` for a recording proxy URL that tags traffic with a label), `web-info` (reprints the web UI startup banner from the data directory), `wrapup` (sends a usage-limit wrap-up signal, for a statusline), `completion` (bash/zsh/fish). `--version` flag on `serve` and `init`. `--timeout` for graceful shutdown. `ARTEX_PG` and `ARTEX_LISTEN` env var overrides.
 - **Store (PostgreSQL):** Full schema with auto-migration. Assets (6 types), companies, company scope, task scope, exploration graph (nodes, edges, anchors, constraints), findings, credentials, coverage ledger with history, intercept rules, activity log. Engagement export/import to portable JSON archives.
 - **Exploration graph:** Goals, intents, facts, findings, hints, constraints. Edges connect them (derived_from, yields, spawns, proves). Frontier query. Graph overview for situational awareness. Prove-goal workflow with confidence gating. Intent lifecycle (start, complete, cancel) with duplicate intents skipped. Target change journal (`record_target_change`, `record_target_restore`) with restore status in the report.
 - **Asset management:** Bulk insert with upsert, DSL-based queries (fuzzy, exact, exclusion, numeric comparisons, boolean combinators, parentheses), untested-asset queries, company scope attribution.
@@ -26,22 +26,24 @@ data model as tools Claude Code calls directly, with no separate LLM API key.
 - **Coverage:** Record coverage entries (surface x risk_area x outcome), coverage history, coverage gaps analysis (`list_coverage_gaps`).
 - **Evidence capture:** `save_evidence`, `list_evidence`, `get_evidence`, and `capture_command_output` tools for structured proof-of-concept storage.
 - **Report generation:** Markdown report from findings, assets, and coverage. Finding quality assessment (PoE level, verification status, counterevidence). CSV and markdown export formats for findings, assets, and nodes.
-- **Enrich:** Passive reconnaissance tools (`enrich_domain`, `enrich_ip`, `enrich_service`) with DNS resolution, reverse DNS, WHOIS, certificate transparency, technology fingerprinting, and URL validation.
+- **Enrich:** Reconnaissance tools (`enrich_domain`, `enrich_ip`, `enrich_service`): DNS resolution and reverse DNS, plus an active HTTP probe with technology fingerprinting and TLS certificate and SAN collection.
 - **Scanner ingestion:** Parsers for nmap, nuclei, httpx, ffuf, and masscan (XML and JSON) output. Results feed directly into the asset graph.
-- **Scope enforcement:** `check_scope` tool and automatic enforcement in asset, enrich, and traffic tools. Blocks out-of-scope actions; there is no override.
+- **Scope enforcement:** `check_scope` tool and automatic enforcement in asset, enrich, and traffic tools. Blocks out-of-scope actions once the task has scope rules; a task with no rules and no named company is permissive. An agent's scope widening waits for approval on the web UI Scope tab, or applies at once with `ARTEX_AGENT_SCOPE_AUTO_APPROVE`.
 - **Multi-engagement switching:** `switch_engagement` tool for changing active context without a server restart.
 - **Engagement management:** Update and delete engagements, activity timeline view.
 - **Activity log:** `list_activity` and `log_activity` tools for audit trail access.
-- **Traffic recording proxy:** Full MITM proxy with SQLite index (WAL mode, busy-timeout), blob storage, body spill for large payloads, WebSocket/SSE stream capture, URL path templating, host listing, paginated search (including body full-text search), HAR 1.2 export, request replay with modifications, per-host pacing with a noise profile (`ARTEX_NOISE_PROFILE`). Graceful shutdown with connection draining.
-- **Web UI:** `serve --web` serves a dashboard on the MCP port: exploration graph, findings with bound traffic, assets, coverage, credentials, traffic explorer, report, plus chat with a Claude subprocess runner (an unprivileged, scope-gated shell whose HTTP traffic is recorded, Intercept rules with approvals, and usage-limit wrap-up), agents and presets, and password auth.
+- **Traffic recording proxy:** Full MITM proxy with SQLite index (WAL mode, busy-timeout), blob storage, body spill for large payloads, WebSocket/SSE stream capture, URL path templating, host listing, paginated search (including body full-text search), HAR 1.2 export, request replay with modifications, per-host pacing with a noise profile (`ARTEX_NOISE_PROFILE`), per-connection attribution tags (`artex-cc identity proxy-tag`). Graceful shutdown with connection draining. Claude Code's own API traffic goes to a separate Anthropic stream, and web UI chat conversations and CLI sessions using the `init` `env` block send their traffic through the proxy.
+- **Audit log:** Append-only JSON lines in `<data>/audit/` by default (`--audit-dir`, `ARTEX_AUDIT_DIR`; see [Audit log](/docs/configuration/#audit-log)), one file per stream (`target.jsonl`, `agent.jsonl`, `anthropic.jsonl`), with a published v1 schema. An `artex.tool_call` record for every MCP tool call, `artex.http` records for proxied exchanges, and deduplicated `artex.alert` detections with severities and correlation. Rotated files are pruned by age (`ARTEX_AUDIT_RETENTION`, default `7d`) and optional size caps.
+- **Executor egress firewall:** `ARTEX_EXEC_EGRESS` installs an iptables chain that limits chat agents' commands and `capture_command_output` to the recording proxy and DNS (`proxy`), or also in-scope addresses (`scope`, the Docker default).
+- **Web UI:** `serve --web` serves a dashboard on the MCP port: exploration graph, findings with bound traffic, assets, coverage, credentials, traffic explorer, report, plus chat with a Claude subprocess runner (an unprivileged, scope-gated shell whose HTTP traffic is recorded, Intercept rules with approvals, and usage-limit wrap-up), an Agents page of chat presets, and password auth.
 - **Multi-client MCP:** Per-client session state over the HTTP transport, with the `list_sessions` tool.
-- **Multi-agent coordination:** Intent claims with a 30-minute lease that renews whenever the holder records results, claim-on-close for `complete_intent` and `cancel_intent`, duplicate intent skipping in `add_intent`, cross-process change notifications, and `list_changes` for polling what other agents recorded. HTTP clients can hold claims under a signed `X-Artex-Identity` that survives reconnects and restarts, and `serve --require-identity` makes it mandatory for claims.
+- **Multi-agent coordination:** Intent claims with a lease (30 minutes by default, `ARTEX_INTENT_LEASE`) that renews whenever the holder records results, claim-on-close for `complete_intent` and `cancel_intent`, duplicate intent skipping in `add_intent`, cross-process change notifications, and `list_changes` for polling what other agents recorded. HTTP clients can hold claims under a signed `X-Artex-Identity` that survives reconnects and restarts, and `serve --require-identity` makes it mandatory for claims.
 - **Plugins:** Exec-based plugin system. Executables in the plugin directory describe their tools with `--manifest` and are registered as MCP tools. Results can include assets, facts and findings, which are written into the graph with scope enforcement.
 - **Traffic analysis:** `traffic_patterns` for temporal analysis, `traffic_stats` with request size statistics, `traffic_clear` to delete captured traffic by host.
 - **MCP resource:** `artex://engagement` resource serves the orchestration guide with live engagement context.
 - **Logging:** `log/slog` text logs on stderr across all packages, also streamed to the web UI Logs page.
 - **CI:** GitHub Actions with fmt-check, golangci-lint, `go build`, `go vet`, `go test`, `govulncheck`, a frontend type-check, Codecov coverage reporting, and store tests against a real PostgreSQL instance.
-- **Distribution:** v0.9.0 released with cross-platform binaries (goreleaser), .deb packaging, a Homebrew cask, and a Docker image that ships the web UI, the Claude CLI and a pentest tooling layer (nmap, impacket, evil-winrm, nuclei, ffuf and more).
+- **Distribution:** Tagged releases ship with cross-platform binaries (goreleaser), .deb packaging, a Homebrew cask, and a Docker image that ships the web UI, the Claude CLI and a pentest tooling layer (nmap, impacket, evil-winrm, nuclei, ffuf and more).
 - **Documentation:** Project site at [artex-cc.com](https://artex-cc.com) with docs, evals, a blog, a [tool reference](/docs/tools/) generated from `artex-cc tools --json`, [MCP client configs](/docs/mcp-clients/) and a [live demo](/demo/) of the web UI. AGENTS.md contributor guide.
 - **Ported but not wired up yet:** code ported from upstream ARTEX that `serve` does not start or call today, so none of it is reachable from a tool or flag: the traffic rewrite engine and its hook VM, external traffic ingest, the SOCKS5 listener with UDP relay, raw TCP/UDP capture and the Linux transparent proxy. The web UI's [intercept rules](/docs/web-ui/#intercept-rules) are enforced: every tool call a chat conversation makes is checked against them, and an `ask` rule creates an approval. They apply to web UI chat conversations only, not to Claude Code sessions started outside the runner.
 - **Community files:** AGPL-3.0 license, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, example engagement walkthrough, godoc comments on all exported types.
@@ -51,18 +53,18 @@ data model as tools Claude Code calls directly, with no separate LLM API key.
 
 All P0 items have been addressed:
 
-- ✅ **2.1 SECURITY.md** -- Responsible disclosure policy published.
-- ✅ **2.2 Credential encryption at rest** -- AES-256-GCM encryption for stored passwords.
-- ✅ **2.3 SQLite WAL mode** -- WAL mode and busy-timeout configured for concurrent access.
-- ✅ **2.4 Graceful shutdown** -- Connection draining on traffic proxy shutdown.
-- ✅ **2.5 Input validation** -- All tools validate required fields and return clear errors.
+- ✅ **2.1 SECURITY.md**: Responsible disclosure policy published.
+- ✅ **2.2 Credential encryption at rest**: AES-256-GCM encryption for stored passwords.
+- ✅ **2.3 SQLite WAL mode**: WAL mode and busy-timeout configured for concurrent access.
+- ✅ **2.4 Graceful shutdown**: Connection draining on traffic proxy shutdown.
+- ✅ **2.5 Input validation**: All tools validate required fields and return clear errors.
 
 
 ## 3. P1: High-value features
 
 ### ✅ 3.1 Enrich package
 
-Done. `enrich_domain`, `enrich_ip`, `enrich_service` tools with DNS, reverse DNS, WHOIS, certificate transparency, and technology fingerprinting. Results feed into `insert_assets`.
+Done. `enrich_domain`, `enrich_ip`, `enrich_service` tools with DNS, reverse DNS, an active HTTP probe with technology fingerprinting, and TLS certificate and SAN collection. Results feed into `insert_assets`.
 
 ### ✅ 3.2 Evidence package
 
@@ -117,7 +119,7 @@ Done. CSV export format for findings, assets, and nodes alongside existing markd
 
 ### ✅ 4.1 Test coverage
 
-1,470 Go test functions across all packages. Integration-level multi-tool workflow tests added. Coverage reporting via Codecov. Nine packages above 85% coverage.
+2,300+ Go test functions across all packages. Integration-level multi-tool workflow tests added. Coverage reporting via Codecov.
 
 ### ✅ 4.2 Error message consistency
 
@@ -156,7 +158,7 @@ Done. Annotated [walkthrough](/docs/walkthrough/) showing init through report ge
 
 ### ✅ 5.5 Good first issues
 
-Done. Good-first-issues created and resolved. Zero open issues.
+Done. Good-first-issues created and resolved.
 
 ### ✅ 5.6 pkg.go.dev documentation
 
@@ -187,7 +189,7 @@ Done. `serve --web` serves the web UI alongside the HTTP transport: exploration 
 
 ### ✅ 6.3 Collaborative multi-agent support
 
-Done. `start_intent` takes a 30-minute lease for the calling session, `owner` or signed identity and refuses other holders until it lapses; recording a fact, finding or coverage entry against the intent renews it. `complete_intent` and `cancel_intent` claim an open intent before closing it, and `add_intent` skips intents that duplicate an open or running one. `graph_overview` shows who holds each running intent. Every process publishes successful mutating tool calls on the `artex_changes` PostgreSQL channel, so `serve --web` sees changes made by other processes. Agents poll `list_changes` with a cursor for new or updated findings, facts, intents, goals, hints and assets, and see the claims they hold. HTTP clients can send a signed `X-Artex-Identity` token (`artex-cc identity issue`) so their claims survive reconnects and server restarts, and the target change journal tells agents what others changed on a host and what baseline to restore. The orchestration guide tells parallel sessions to claim before working, skip claimed intents, record results as they go and poll for changes.
+Done. `start_intent` takes a lease (30 minutes by default, `ARTEX_INTENT_LEASE`) for the calling session, `owner` or signed identity and refuses other holders until it lapses; recording a fact, finding or coverage entry against the intent renews it. `complete_intent` and `cancel_intent` claim an open intent before closing it, and `add_intent` skips intents that duplicate an open or running one. `graph_overview` shows who holds each running intent. Every process publishes successful mutating tool calls on the `artex_changes` PostgreSQL channel, so `serve --web` sees changes made by other processes. Agents poll `list_changes` with a cursor for new or updated findings, facts, intents, goals, hints and assets, and see the claims they hold. HTTP clients can send a signed `X-Artex-Identity` token (`artex-cc identity issue`) so their claims survive reconnects and server restarts, and the target change journal tells agents what others changed on a host and what baseline to restore. The orchestration guide tells parallel sessions to claim before working, skip claimed intents, record results as they go and poll for changes.
 
 ### ✅ 6.4 Scope enforcement
 
