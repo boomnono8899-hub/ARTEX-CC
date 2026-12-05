@@ -8,7 +8,9 @@ services:
       interval: 3s
       retries: 20
   artex:
-    build: ../..
+    build:
+      context: ../..
+      args: {PENTEST_TOOLS: "0"}
     depends_on: {postgres: {condition: service_healthy}}
     environment:
       ARTEX_PG: postgres://ccartex:ccartex@postgres:5432/ccartex?sslmode=disable

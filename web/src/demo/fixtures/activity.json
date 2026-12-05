@@ -6,7 +6,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: open_relay on mail.acme.example:25 (needs_follow_up)",
-  "created_at": "2026-11-25T01:39:54.321Z"
+  "created_at": "2026-12-05T01:28:49.659Z"
  },
  {
   "id": 37,
@@ -16,7 +16,7 @@
   "tool": "record_coverage",
   "summary": "Coverage: rce on https://vpn.acme.example (ruled_out)",
   "detail": "VPN exploitation excluded by rules of engagement",
-  "created_at": "2026-11-25T01:38:09.248Z"
+  "created_at": "2026-12-05T01:27:18.366Z"
  },
  {
   "id": 36,
@@ -25,7 +25,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: xss on http://api.acme.example/api/v2/search (no_issue_found)",
-  "created_at": "2026-11-25T01:36:17.429Z"
+  "created_at": "2026-12-05T01:25:57.218Z"
  },
  {
   "id": 35,
@@ -34,7 +34,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: auth_bypass on http://portal.acme.example/admin (needs_follow_up)",
-  "created_at": "2026-11-25T01:34:06.910Z"
+  "created_at": "2026-12-05T01:24:21.749Z"
  },
  {
   "id": 34,
@@ -43,7 +43,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: xss on http://portal.acme.example/login (no_issue_found)",
-  "created_at": "2026-11-25T01:31:58.449Z"
+  "created_at": "2026-12-05T01:22:48.691Z"
  },
  {
   "id": 33,
@@ -52,7 +52,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: sqli on http://api.acme.example/api/v2/auth/login (no_issue_found)",
-  "created_at": "2026-11-25T01:29:58.998Z"
+  "created_at": "2026-12-05T01:21:39.086Z"
  },
  {
   "id": 32,
@@ -61,7 +61,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: weak_credentials on http://api.acme.example/api/v2/auth/login (reported)",
-  "created_at": "2026-11-25T01:27:43.111Z"
+  "created_at": "2026-12-05T01:20:09.901Z"
  },
  {
   "id": 31,
@@ -70,7 +70,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: sqli on http://api.acme.example/api/v2/search (reported)",
-  "created_at": "2026-11-25T01:25:31.337Z"
+  "created_at": "2026-12-05T01:18:47.680Z"
  },
  {
   "id": 30,
@@ -79,7 +79,7 @@
   "kind": "coverage",
   "tool": "record_coverage",
   "summary": "Coverage: idor on http://api.acme.example/api/v2/users/{id} (reported)",
-  "created_at": "2026-11-25T01:21:52.758Z"
+  "created_at": "2026-12-05T01:16:23.046Z"
  },
  {
   "id": 29,
@@ -90,7 +90,7 @@
   "is_error": true,
   "summary": "nmap -sV timed out against 203.0.113.25",
   "detail": "Ports 993 and 587 filtered; retried with -T3",
-  "created_at": "2026-11-24T23:28:30.484Z"
+  "created_at": "2026-12-04T23:38:20.235Z"
  },
  {
   "id": 28,
@@ -100,40 +100,40 @@
   "tool": "insert_assets",
   "summary": "Inserted 19 assets from subdomain and port enumeration",
   "detail": "6 subdomains, 4 IPs, 5 services, 4 endpoints",
-  "created_at": "2026-11-24T23:20:03.119Z"
+  "created_at": "2026-12-04T23:30:46.171Z"
  },
  {
   "id": 27,
   "exploration_id": 1,
-  "node_id": 21,
+  "node_id": 23,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "complete_intent",
   "summary": "Completed: Check internal endpoints listed in robots.txt",
   "detail": "Internal DSN leaked",
-  "created_at": "2026-11-25T00:43:05.666Z"
+  "created_at": "2026-12-05T00:47:06.414Z"
  },
  {
   "id": 26,
   "exploration_id": 1,
-  "node_id": 15,
+  "node_id": 17,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "complete_intent",
   "summary": "Completed: Password spray service accounts discovered via the IDOR",
   "detail": "1 valid credential",
-  "created_at": "2026-11-25T00:14:04.970Z"
+  "created_at": "2026-12-05T00:27:29.431Z"
  },
  {
   "id": 25,
   "exploration_id": 1,
-  "node_id": 12,
+  "node_id": 13,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "complete_intent",
   "summary": "Completed: Test /api/v2/users/{id} for broken object level authorization",
   "detail": "BOLA confirmed across all ids",
-  "created_at": "2026-11-25T00:01:13.277Z"
+  "created_at": "2026-12-05T00:12:38.751Z"
  },
  {
   "id": 24,
@@ -144,7 +144,7 @@
   "tool": "complete_intent",
   "summary": "Completed: Probe the portal for exposed source control and debug files",
   "detail": "Exposed .git confirmed",
-  "created_at": "2026-11-24T23:49:40.265Z"
+  "created_at": "2026-12-04T23:59:15.100Z"
  },
  {
   "id": 23,
@@ -155,181 +155,181 @@
   "tool": "complete_intent",
   "summary": "Completed: Enumerate subdomains and map the external attack surface",
   "detail": "6 subdomains, 4 IPs, 3 HTTP services mapped",
-  "created_at": "2026-11-24T23:32:30.436Z"
+  "created_at": "2026-12-04T23:42:29.598Z"
  },
  {
   "id": 22,
+  "exploration_id": 1,
+  "node_id": 30,
+  "worker": "pentest-lead",
+  "kind": "intent",
+  "tool": "add_intent",
+  "summary": "Planned: Check mail.acme.example for open relay and user enumeration",
+  "created_at": "2026-12-05T01:03:49.607Z"
+ },
+ {
+  "id": 21,
+  "exploration_id": 1,
+  "node_id": 29,
+  "worker": "pentest-lead",
+  "kind": "intent",
+  "tool": "add_intent",
+  "summary": "Planned: Fingerprint the VPN appliance version against known CVEs",
+  "created_at": "2026-12-05T01:01:33.930Z"
+ },
+ {
+  "id": 20,
   "exploration_id": 1,
   "node_id": 28,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
-  "summary": "Planned: Check mail.acme.example for open relay and user enumeration",
-  "created_at": "2026-11-25T01:04:35.894Z"
+  "summary": "Planned: Recover portal source from the exposed .git directory",
+  "created_at": "2026-12-05T00:59:07.290Z"
  },
  {
-  "id": 21,
+  "id": 19,
   "exploration_id": 1,
   "node_id": 27,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
-  "summary": "Planned: Fingerprint the VPN appliance version against known CVEs",
-  "created_at": "2026-11-25T01:01:05.049Z"
+  "summary": "Planned: Exploit search SQLi to read the users table and password hashes",
+  "created_at": "2026-12-05T00:51:23.234Z"
  },
  {
-  "id": 20,
+  "id": 18,
   "exploration_id": 1,
   "node_id": 26,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
-  "summary": "Planned: Recover portal source from the exposed .git directory",
-  "created_at": "2026-11-25T00:56:25.828Z"
- },
- {
-  "id": 19,
-  "exploration_id": 1,
-  "node_id": 25,
-  "worker": "pentest-lead",
-  "kind": "intent",
-  "tool": "add_intent",
-  "summary": "Planned: Exploit search SQLi to read the users table and password hashes",
-  "created_at": "2026-11-25T00:50:35.126Z"
- },
- {
-  "id": 18,
-  "exploration_id": 1,
-  "node_id": 24,
-  "worker": "pentest-lead",
-  "kind": "intent",
-  "tool": "add_intent",
   "summary": "Planned: Use svc-backup JWT to reach admin-only API routes",
-  "created_at": "2026-11-25T00:44:50.101Z"
+  "created_at": "2026-12-05T00:48:53.237Z"
  },
  {
   "id": 17,
   "exploration_id": 1,
-  "node_id": 23,
+  "node_id": 25,
   "worker": "web-tester",
   "kind": "finding",
   "tool": "report_finding",
   "summary": "Reported low: Internal health endpoint discloses database DSN",
-  "created_at": "2026-11-25T00:39:48.459Z"
+  "created_at": "2026-12-05T00:44:00.827Z"
  },
  {
   "id": 16,
   "exploration_id": 1,
-  "node_id": 22,
+  "node_id": 24,
   "worker": "web-tester",
   "kind": "node",
   "tool": "record_fact",
   "summary": "/api/v2/internal/health leaks the internal database DSN",
   "detail": "db: postgres://portal@db01.int.acme.example:5432/portal",
-  "created_at": "2026-11-25T00:36:24.052Z"
+  "created_at": "2026-12-05T00:41:32.749Z"
  },
  {
   "id": 15,
   "exploration_id": 1,
-  "node_id": 21,
+  "node_id": 23,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
   "summary": "Planned: Check internal endpoints listed in robots.txt",
-  "created_at": "2026-11-25T00:30:57.273Z"
+  "created_at": "2026-12-05T00:37:22.414Z"
  },
  {
   "id": 14,
   "exploration_id": 1,
-  "node_id": 20,
+  "node_id": 22,
   "worker": "web-tester",
   "kind": "finding",
   "tool": "report_finding",
   "summary": "Reported critical: SQL injection in /api/v2/search",
-  "created_at": "2026-11-25T00:26:37.615Z"
+  "created_at": "2026-12-05T00:34:48.608Z"
  },
  {
   "id": 13,
   "exploration_id": 1,
-  "node_id": 19,
+  "node_id": 21,
   "worker": "web-tester",
   "kind": "node",
   "tool": "record_fact",
   "summary": "A single quote in q triggers a raw PostgreSQL syntax error",
   "detail": "q=invoice' -> 500 pq: syntax error at or near \"'\"",
-  "created_at": "2026-11-25T00:20:47.447Z"
+  "created_at": "2026-12-05T00:32:59.980Z"
  },
  {
   "id": 12,
   "exploration_id": 1,
-  "node_id": 18,
+  "node_id": 20,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
   "summary": "Planned: Fuzz /api/v2/search for injection",
-  "created_at": "2026-11-25T00:15:50.989Z"
+  "created_at": "2026-12-05T00:29:34.144Z"
  },
  {
   "id": 11,
   "exploration_id": 1,
-  "node_id": 17,
+  "node_id": 19,
   "worker": "web-tester",
   "kind": "finding",
   "tool": "report_finding",
   "summary": "Reported critical: Weak password on svc-backup service account",
-  "created_at": "2026-11-25T00:08:54.092Z"
+  "created_at": "2026-12-05T00:23:28.281Z"
  },
  {
   "id": 10,
   "exploration_id": 1,
-  "node_id": 16,
+  "node_id": 18,
   "worker": "web-tester",
   "kind": "node",
   "tool": "record_fact",
   "summary": "svc-backup@acme.example authenticates with a seasonal password",
   "detail": "POST /api/v2/auth/login svc-backup / Spring2026! -> 200 + JWT",
-  "created_at": "2026-11-25T00:06:18.868Z"
+  "created_at": "2026-12-05T00:21:12.668Z"
  },
  {
   "id": 9,
   "exploration_id": 1,
-  "node_id": 15,
+  "node_id": 17,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
   "summary": "Planned: Password spray service accounts discovered via the IDOR",
-  "created_at": "2026-11-25T00:02:26.425Z"
+  "created_at": "2026-12-05T00:14:22.016Z"
  },
  {
   "id": 8,
   "exploration_id": 1,
-  "node_id": 14,
+  "node_id": 15,
   "worker": "web-tester",
   "kind": "finding",
   "tool": "report_finding",
   "summary": "Reported high: IDOR on /api/v2/users/{id} exposes all customer records",
-  "created_at": "2026-11-24T23:59:01.812Z"
+  "created_at": "2026-12-05T00:07:17.513Z"
  },
  {
   "id": 7,
   "exploration_id": 1,
-  "node_id": 13,
+  "node_id": 14,
   "worker": "web-tester",
   "kind": "node",
   "tool": "record_fact",
   "summary": "Unauthenticated GET /api/v2/users/{id} returns any user's email, role and MFA state",
-  "detail": "users/1 -> admin@acme.example role=admin mfa=false",
-  "created_at": "2026-11-24T23:56:31.505Z"
+  "detail": "\"email\": \"admin@acme.example\", \"role\": \"admin\", \"mfa\": false",
+  "created_at": "2026-12-05T00:04:50.645Z"
  },
  {
   "id": 6,
   "exploration_id": 1,
-  "node_id": 12,
+  "node_id": 13,
   "worker": "pentest-lead",
   "kind": "intent",
   "tool": "add_intent",
   "summary": "Planned: Test /api/v2/users/{id} for broken object level authorization",
-  "created_at": "2026-11-24T23:51:19.228Z"
+  "created_at": "2026-12-05T00:00:59.992Z"
  },
  {
   "id": 5,
@@ -339,7 +339,7 @@
   "kind": "finding",
   "tool": "report_finding",
   "summary": "Reported medium: Exposed .git directory on customer portal",
-  "created_at": "2026-11-24T23:44:32.267Z"
+  "created_at": "2026-12-04T23:51:56.869Z"
  },
  {
   "id": 4,
@@ -350,7 +350,7 @@
   "tool": "record_fact",
   "summary": "/.git/config is served by the portal and names the internal GitLab remote",
   "detail": "GET /.git/config -> 200, url = git@git.acme.example:web/portal.git",
-  "created_at": "2026-11-24T23:39:04.253Z"
+  "created_at": "2026-12-04T23:49:05.475Z"
  },
  {
   "id": 3,
@@ -360,7 +360,7 @@
   "kind": "intent",
   "tool": "add_intent",
   "summary": "Planned: Probe the portal for exposed source control and debug files",
-  "created_at": "2026-11-24T23:34:18.347Z"
+  "created_at": "2026-12-04T23:44:44.909Z"
  },
  {
   "id": 2,
@@ -371,7 +371,7 @@
   "tool": "record_fact",
   "summary": "Six subdomains resolve; portal and api share an nginx/Express stack",
   "detail": "subfinder + dnsx: portal, api, vpn, git, mail",
-  "created_at": "2026-11-24T23:26:47.633Z"
+  "created_at": "2026-12-04T23:37:17.153Z"
  },
  {
   "id": 1,
@@ -381,6 +381,6 @@
   "kind": "intent",
   "tool": "add_intent",
   "summary": "Planned: Enumerate subdomains and map the external attack surface",
-  "created_at": "2026-11-24T23:20:23.689Z"
+  "created_at": "2026-12-04T23:30:58.787Z"
  }
 ]

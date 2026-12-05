@@ -18,8 +18,8 @@ const pages: [string, string][] = [
   ['agents', 'Pentest Lead'],
   ['mcp-servers', 'artex'],
   ['tools', 'insert_assets'],
-  ['intercept', 'Require approval for shell commands'],
-  ['logs', 'tool called'],
+  ['intercept', 'Require approval for high-risk shell commands'],
+  ['logs', 'skipping stored scope rule'],
   ['search?q=acme', 'portal.acme.example'],
   ['settings', 'Settings'],
 ]
@@ -69,6 +69,60 @@ test('chat replays a captured conversation', async ({ page }) => {
   await page.goto('/demo/chat')
   await page.getByText('Recon acme.example').click()
   await expect(page.getByText('Recon summary')).toBeVisible()
+})
+
+test('dashboard and report label goals by their text', async ({ page }) => {
+  await page.goto('/demo/')
+  await expect(page.getByText('Demonstrate access to customer PII').first()).toBeVisible()
+  await expect(page.getByText('Goal #3')).toHaveCount(0)
+  await page.goto('/demo/report')
+  await expect(page.getByText('Obtain a foothold on the internal network').first()).toBeVisible()
+  await expect(page.getByRole('row', { name: /Goals met \/ total\s*1 \/ 3/ })).toBeVisible()
+})
+
+test('intercept lists the seeded rules and a pending approval', async ({ page }) => {
+  await page.goto('/demo/intercept')
+  for (const rule of [
+    'Require approval for high-risk shell commands',
+    'Require approval for shell commands that load untrusted code or data',
+    'Block auto-dismissing findings',
+    'Allow all ARTEX tools by default',
+  ]) {
+    await expect(page.getByText(rule, { exact: true })).toBeVisible()
+  }
+  await page.getByRole('tab', { name: /Approvals/ }).click()
+  await expect(page.getByText('1 pending, 0 decided.')).toBeVisible()
+  await expect(page.getByText('high risk')).toBeVisible()
+})
+
+test('tasks show the scope and hints tabs', async ({ page }) => {
+  await page.goto('/demo/tasks')
+  await page.getByRole('tab', { name: 'Scope' }).click()
+  await expect(page.getByText('Pending approval')).toBeVisible()
+  await expect(page.getByText('acme-cdn.example')).toBeVisible()
+  await expect(page.getByText('ignored', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Hints' }).click()
+  await expect(page.getByText('VPN appliance is out of scope for exploitation, fingerprint only')).toBeVisible()
+  await expect(page.getByText('Added by agents. Planners treat these as suggestions, not operator direction.')).toBeVisible()
+  await expect(page.getByText('Consumed', { exact: true })).toHaveCount(2)
+})
+
+test('traffic shows attribution tags', async ({ page }) => {
+  await page.goto('/demo/traffic')
+  await expect(page.getByRole('columnheader', { name: 'Tag' })).toBeVisible()
+  await expect(page.getByText('recon-specialist').first()).toBeVisible()
+  await expect(page.getByText('invalid', { exact: true })).toBeVisible()
+  await page.getByLabel('Tag').selectOption('untagged')
+  await expect(page.getByText('1-2 of 2')).toBeVisible()
+})
+
+test('chat groups a subagent under its Agent call', async ({ page }) => {
+  await page.goto('/demo/chat')
+  await page.getByText('Recon acme.example').click()
+  const group = page.getByTestId('subagent-group')
+  await expect(group).toContainText('recon-specialist')
+  await group.getByRole('button').first().click()
+  await expect(group.getByText('Enumerate and resolve subdomains')).toBeVisible()
 })
 
 test('mutations report read-only', async ({ page }) => {

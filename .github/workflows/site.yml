@@ -61,6 +61,11 @@ jobs:
         run: |
           npm ci
           npm run build:demo
+      - name: Test live demo
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e:demo
       - name: Add demo to site
         run: |
           mkdir -p site/dist/demo

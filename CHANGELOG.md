@@ -25,6 +25,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - Intercept rules take a new scope, `signal`: a comma-separated list of risk signal names, such as `deserialization,pip-index`, that matches a shell command tripping any of them, so a rule can ask for or deny one kind of risk without catching every command at that level. Approvals now carry the signal names next to the reasons.
 
+### Changed
+- The live demo, the web UI screenshots and the walkthrough are regenerated from the current server. The live demo now shows tagged traffic, pending and ignored scope entries, operator and agent hints, a lapsed claim with an unowned target change, a subagent in chat and a pending Intercept approval.
+
 ### Fixed
 - A subagent's group in the web UI chat transcript now collapses when the subagent returns. It stayed open if it was open while the subagent ran, and only a group already finished when the transcript loaded started collapsed.
 - The web UI report and its Markdown export counted goals in a `proven` state, which goals never reach, so they always showed `0` met. They now count `met` goals, labeled "Goals met / total", and highlight met goals in the goal list.

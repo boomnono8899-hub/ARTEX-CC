@@ -13,3 +13,4 @@ data/
 traffic/_ca/
 coverage.html
 __debug_bin*
+**/node_modules

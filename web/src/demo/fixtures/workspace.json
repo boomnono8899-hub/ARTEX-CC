@@ -2,16 +2,16 @@
  "dirs": {
   "": [
    {
-    "name": "notes",
-    "type": "dir",
-    "size": 0,
-    "modified": "2026-11-24T21:34:12.104Z"
-   },
-   {
     "name": "scope.txt",
     "type": "file",
     "size": 43,
-    "modified": "2026-11-24T21:34:12.104Z"
+    "modified": "2026-12-04T22:26:27.333Z"
+   },
+   {
+    "name": "notes",
+    "type": "dir",
+    "size": 0,
+    "modified": "2026-12-04T22:26:27.333Z"
    }
   ],
   "notes": [
@@ -19,7 +19,7 @@
     "name": "recon.md",
     "type": "file",
     "size": 107,
-    "modified": "2026-11-24T21:34:12.104Z"
+    "modified": "2026-12-04T22:26:27.333Z"
    }
   ]
  },

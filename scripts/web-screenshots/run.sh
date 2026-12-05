@@ -19,7 +19,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 
-python3 -I "$here/seed.py"
+python3 -I "$here/seed.py" --spread
 
 mkdir -p "$repo/docs/screenshots"
 NODE_PATH="$repo/web/node_modules" node "$here/capture.cjs" "$repo/docs/screenshots" "$video"

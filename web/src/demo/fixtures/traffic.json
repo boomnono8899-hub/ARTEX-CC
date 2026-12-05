@@ -1,7 +1,7 @@
 [
  {
-  "id": "1795570964-0017",
-  "ts": 1795556051,
+  "id": "1796436508-0016",
+  "ts": 1796423187,
   "host": "vpn.acme.example",
   "method": "GET",
   "url_template": "/",
@@ -10,11 +10,12 @@
   "content_type": "text/html",
   "resp_len": 122,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0016",
-  "ts": 1795556051,
+  "id": "1796436508-0015",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "GET",
   "url_template": "/api/v2/internal/health",
@@ -23,11 +24,12 @@
   "content_type": "application/json",
   "resp_len": 105,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0015",
-  "ts": 1795556051,
+  "id": "1796436508-0014",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "POST",
   "url_template": "/api/v2/search",
@@ -36,11 +38,14 @@
   "content_type": "application/json",
   "resp_len": 66,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0014",
-  "ts": 1795556051,
+  "id": "1796436508-0013",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "POST",
   "url_template": "/api/v2/search",
@@ -49,11 +54,14 @@
   "content_type": "application/json",
   "resp_len": 54,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0013",
-  "ts": 1795556051,
+  "id": "1796436508-0012",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "POST",
   "url_template": "/api/v2/auth/login",
@@ -62,11 +70,14 @@
   "content_type": "application/json",
   "resp_len": 199,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0012",
-  "ts": 1795556051,
+  "id": "1796436508-0011",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "POST",
   "url_template": "/api/v2/auth/login",
@@ -75,11 +86,14 @@
   "content_type": "application/json",
   "resp_len": 36,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0011",
-  "ts": 1795556051,
+  "id": "1796436508-0010",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "GET",
   "url_template": "/api/v2/users",
@@ -88,11 +102,14 @@
   "content_type": "application/json",
   "resp_len": 359,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0010",
-  "ts": 1795556051,
+  "id": "1796436508-0009",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "GET",
   "url_template": "/api/v2/users/{id}",
@@ -101,11 +118,14 @@
   "content_type": "application/json",
   "resp_len": 26,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": false,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0009",
-  "ts": 1795556051,
+  "id": "1796436508-0008",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "GET",
   "url_template": "/api/v2/users/{id}",
@@ -114,11 +134,14 @@
   "content_type": "application/json",
   "resp_len": 88,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0008",
-  "ts": 1795556051,
+  "id": "1796436508-0007",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "GET",
   "url_template": "/api/v2/users/{id}",
@@ -127,11 +150,14 @@
   "content_type": "application/json",
   "resp_len": 79,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0007",
-  "ts": 1795556051,
+  "id": "1796436508-0006",
+  "ts": 1796423187,
   "host": "api.acme.example",
   "method": "GET",
   "url_template": "/api/v2/users/{id}",
@@ -140,11 +166,14 @@
   "content_type": "application/json",
   "resp_len": 81,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "web-tester",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0006",
-  "ts": 1795556051,
+  "id": "1796436508-0005",
+  "ts": 1796423187,
   "host": "portal.acme.example",
   "method": "GET",
   "url_template": "/.git/config",
@@ -153,24 +182,14 @@
   "content_type": "text/plain",
   "resp_len": 97,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "recon-specialist",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0005",
-  "ts": 1795556051,
-  "host": "portal.acme.example",
-  "method": "GET",
-  "url_template": "/login",
-  "url": "http://portal.acme.example/login?next=/admin",
-  "status": 200,
-  "content_type": "text/html",
-  "resp_len": 172,
-  "path": "",
-  "rewritten": false
- },
- {
-  "id": "1795570964-0004",
-  "ts": 1795556051,
+  "id": "1796436508-0004",
+  "ts": 1796423187,
   "host": "portal.acme.example",
   "method": "GET",
   "url_template": "/admin",
@@ -179,11 +198,14 @@
   "content_type": "text/html",
   "resp_len": 0,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "recon-specialist",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0003",
-  "ts": 1795556051,
+  "id": "1796436508-0003",
+  "ts": 1796423187,
   "host": "portal.acme.example",
   "method": "GET",
   "url_template": "/login",
@@ -192,11 +214,14 @@
   "content_type": "text/html",
   "resp_len": 172,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "recon-specialist",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0002",
-  "ts": 1795556051,
+  "id": "1796436508-0002",
+  "ts": 1796423187,
   "host": "portal.acme.example",
   "method": "GET",
   "url_template": "/robots.txt",
@@ -205,11 +230,14 @@
   "content_type": "text/plain",
   "resp_len": 58,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "recon-specialist",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  },
  {
-  "id": "1795570964-0001",
-  "ts": 1795556051,
+  "id": "1796436508-0001",
+  "ts": 1796423187,
   "host": "portal.acme.example",
   "method": "GET",
   "url_template": "/",
@@ -218,6 +246,9 @@
   "content_type": "text/html",
   "resp_len": 122,
   "path": "",
-  "rewritten": false
+  "rewritten": false,
+  "identity": "recon-specialist",
+  "tag_valid": true,
+  "client_addr": "192.0.2.101"
  }
 ]
