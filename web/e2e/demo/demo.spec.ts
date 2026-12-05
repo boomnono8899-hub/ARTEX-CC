@@ -101,6 +101,31 @@ test('dashboard coverage legend stays within its card', async ({ page }) => {
   expect(overflow).toBe(false)
 })
 
+for (const [path, text] of [['usage', 'API authorization testing'], ['findings', 'weak_credentials']]) {
+  test(`${path} does not scroll sideways at 1024px`, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 900 })
+    await page.goto(`/demo/${path}`)
+    await expect(page.getByText(text).first()).toBeVisible()
+    const overflow = await page.evaluate(() => {
+      const main = document.querySelector('main')!
+      return [document.documentElement.scrollWidth - document.documentElement.clientWidth, main.scrollWidth - main.clientWidth]
+    })
+    expect(overflow).toEqual([0, 0])
+  })
+}
+
+test('usage stat card titles fit their cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 })
+  await page.goto('/demo/usage')
+  const card = page.locator('[data-slot=card]').filter({ hasText: 'Conversations' }).first()
+  await expect(card).toBeVisible()
+  const fits = await card.evaluate(c => {
+    const title = c.querySelector('[data-slot=card-title]')!
+    return title.getBoundingClientRect().right <= c.getBoundingClientRect().right
+  })
+  expect(fits).toBe(true)
+})
+
 test('intercept lists the seeded rules and a pending approval', async ({ page }) => {
   await page.goto('/demo/intercept')
   for (const rule of [

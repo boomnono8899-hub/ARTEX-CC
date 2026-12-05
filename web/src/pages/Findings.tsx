@@ -386,7 +386,7 @@ export default function Findings() {
       {/* Main content area */}
       <div className="flex min-h-0 flex-1 gap-4">
         {/* Table */}
-        <div className="min-h-0 flex-1">
+        <div className="min-h-0 min-w-0 flex-1">
           {isLoading ? (
             <TableSkeleton rows={8} columns={4} />
           ) : filtered.length === 0 ? (

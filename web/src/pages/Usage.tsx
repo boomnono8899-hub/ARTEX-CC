@@ -82,7 +82,7 @@ export default function Usage() {
     <div className="space-y-4 p-3 md:p-6">
       <h1 className="text-lg md:text-2xl font-semibold text-foreground">Token Usage</h1>
 
-      <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard icon={Coins} title="Total cost" value={formatCost(t?.total_cost_usd ?? 0)} valueClass={costClass(t?.total_cost_usd ?? 0)} />
         <StatCard icon={Sigma} title="Total tokens" value={formatTokens((t?.total_input_tokens ?? 0) + (t?.total_output_tokens ?? 0))}>
           <span className="text-xs tabular-nums">
