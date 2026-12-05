@@ -13,7 +13,7 @@ import toolStats from '../../../data/tool-stats.json';
 
 Claude Code decides what to test, which tools to call, and in what order. ARTEX executes the calls: inserting assets, tracking the exploration graph, recording findings and credentials, logging coverage, and capturing HTTP traffic through its recording proxy. The exploration graph keeps Claude oriented across long engagements so it does not repeat work or lose context.
 
-ARTEX has no agent loop and no LLM client of its own. It never needs an API key.
+ARTEX has no agent loop and no LLM client of its own. It never needs an API key. With `--web`, `serve` launches the `claude` CLI to run the web UI's chat conversations, so Claude Code is still the agent.
 
 ## The exploration graph
 
@@ -31,33 +31,37 @@ Every finding traces back to the asset, the coverage record and the captured tra
 
 ## Transports and state
 
-The server speaks [MCP](https://modelcontextprotocol.io/) over stdio (for Claude Code) or streamable HTTP (for other clients and the web UI). All state lives in PostgreSQL. The engagement config (`.artex.json`) records the current task and exploration IDs so the server knows which engagement to serve; `switch_engagement` changes it without a restart.
+The server speaks [MCP](https://modelcontextprotocol.io/) over streamable HTTP at `/mcp` (the default) or stdio (`--stdio`); Claude Code can use either. With `--web`, the web UI talks to the REST API under `/api`, not to MCP. All state lives in PostgreSQL. The engagement config (`.artex.json`) records the current task and exploration IDs so the server knows which engagement to serve; `switch_engagement` changes it without a restart.
 
 Several `artex-cc` processes (or several clients of one HTTP server) can work the same engagement. Intent claims keep them off each other's work, `list_changes` lets each poll what the others recorded since its last cursor, and PostgreSQL LISTEN/NOTIFY carries changes from other processes to the web UI. HTTP clients can send a signed `X-Artex-Identity` token so their claims survive reconnects and restarts.
 
-Captured traffic is indexed in SQLite under the data directory, with large bodies spilled to blob storage.
+Captured traffic is indexed in SQLite under the data directory, with large bodies spilled to blob storage. When Claude Code's own API traffic goes through the recording proxy, it is kept apart in the Anthropic store (`traffic-anthropic/`), which the `traffic_*` tools cannot reach. The audit streams `target.jsonl`, `agent.jsonl` and `anthropic.jsonl` are JSON lines files under `<data>/audit` by default (`--audit-dir` changes it).
 
 ## Codebase
 
 ```
 ARTEX-CC/
-├── cmd/artex-cc/      CLI entrypoint: serve, init, health, tools, identity, completion, version
+├── cmd/artex-cc/      CLI entrypoint: serve, init, health, tools, identity, web-info, wrapup, completion, version
 ├── store/             PostgreSQL data layer (assets, graph, findings, credentials, coverage)
 ├── mcpserver/         MCP protocol server (stdio and HTTP transports)
 ├── tools/             Tool implementations registered with the MCP server
-├── api/               REST API and auth for the web UI
+├── api/               REST API and auth for the web UI, chat runner, Intercept, wrap-up, executor egress firewall
 ├── web/               Web UI (React, Vite, Tailwind)
 ├── config/            Configuration loading and engagement state (.artex.json)
 ├── identity/          Signed X-Artex-Identity tokens for HTTP clients
 ├── plugin/            Exec plugin discovery and registration
-├── traffic/           Recording MITM proxy, replay, HAR export; SOCKS5 and rewrite engine not wired up yet
+├── audit/             Audit streams (target, agent, anthropic), detections and alerts, retention
+│   ├── schema/        Published audit record schema (v1.json)
+│   └── schematest/    Checks emitted records against the schema and golden fixtures
+├── traffic/           Recording MITM proxy (target and Anthropic streams, attribution tags, audit events), replay, HAR export; SOCKS5, transparent mode, rewrite engine and external traffic ingest not wired up yet
 │   ├── rewrite/       Rule-based request/response rewriting
 │   └── hookvm/        Sandboxed expression evaluator for rewrite hooks
 ├── evidence/          Evidence capture and storage
 ├── enrich/            DNS and HTTP enrichment
 ├── ingest/            Scanner output parsers (nmap, nuclei, httpx, ffuf, masscan)
 ├── report/            Markdown report generation with quality analysis
-├── egress/            Rate-limiting governor for outbound requests (not wired up yet)
+├── egress/            Per-host pacing (ARTEX_NOISE_PROFILE) for proxy traffic and the enrich HTTP probe
+├── internal/fsperm/   Restricts files written by earlier versions to their owner
 └── eval/              Eval runner, scenarios and targets
 ```
 

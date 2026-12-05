@@ -15,5 +15,6 @@
 - [ ] `go build ./...` passes
 - [ ] `go vet ./...` passes
 - [ ] `go test ./...` passes
-- [ ] New tools registered in `register.go`
+- [ ] `make ci` passes
+- [ ] New tools added to their group's `Register*Tools` function with a `Category` from `tools.Categories`, and the count in `mcpserver/catalog_test.go` updated
 - [ ] Store interface updated if new methods added

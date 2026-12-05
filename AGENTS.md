@@ -21,21 +21,28 @@ ARTEX_TEST_PG="postgres://localhost/ccartex_test" go test ./store/...
 ## Project structure
 
 ```
-cmd/artex-cc/      CLI entrypoint: serve, init, health, tools, identity, completion, version
+cmd/artex-cc/      CLI entrypoint: serve, init, health, tools, identity, web-info, wrapup, completion, version (plus internal hook, exec-shell)
 store/             PostgreSQL data layer (assets, graph, findings, credentials, coverage)
 store/migrations/  Numbered SQL migrations, embedded at build time
 mcpserver/         MCP protocol server (stdio and HTTP transports)
 tools/             Tool implementations registered with the MCP server
+api/               REST API and auth for the web UI, chat runner, Intercept, wrap-up, executor egress firewall
+web/               Web UI (React, Vite, Tailwind)
 config/            Configuration loading and engagement state (.artex.json)
 identity/          Signed client identity tokens (X-Artex-Identity)
-traffic/           Recording MITM proxy, replay, HAR export; SOCKS5 and rewrite engine not wired up yet
+plugin/            Exec plugin discovery and registration
+audit/             Audit streams (target, agent, anthropic), detections and alerts, retention
+audit/schema/      Published audit record schema (v1.json)
+audit/schematest/  Checks emitted records against the schema and golden fixtures
+traffic/           Recording MITM proxy (target and Anthropic streams, attribution tags, audit events), replay, HAR export; SOCKS5, transparent mode, rewrite engine and external traffic ingest not wired up yet
 traffic/rewrite/   Rule-based request/response rewriting
 traffic/hookvm/    Sandboxed expression evaluator for rewrite hooks
 evidence/          Evidence capture and storage
 report/            Markdown report generation with quality analysis
-egress/            Rate-limiting governor for outbound requests (not wired up yet)
+egress/            Per-host pacing (ARTEX_NOISE_PROFILE) for proxy traffic and the enrich HTTP probe
 enrich/            DNS and HTTP enrichment logic
 ingest/            Scanner output parsers (nmap, nuclei, httpx, ffuf, masscan)
+internal/fsperm/   Restricts files written by earlier versions to their owner
 eval/              Evaluation harness
 ```
 
@@ -47,7 +54,7 @@ github.com/SREsAreHumanToo/ARTEX-CC
 
 ## Database
 
-PostgreSQL is the only backend. Connection string comes from `--pg` or `ARTEX_PG`. The schema (`store/schema.sql`) is applied on first connect. Migrations in `store/migrations/` are embedded via `//go:embed`, checksummed, and applied in order. Add new migrations as `store/migrations/NNNN_slug.sql` with the next sequence number.
+PostgreSQL is the only backend. Connection string comes from `--pg` or `ARTEX_PG`. The schema (`store/schema.sql`) is applied on connect whenever its checksum differs from the last one applied. Migrations in `store/migrations/` are embedded via `//go:embed`, checksummed, and applied in order. Add new migrations as `store/migrations/NNNN_slug.sql` with the next sequence number.
 
 ## Key interfaces
 
@@ -55,11 +62,13 @@ PostgreSQL is the only backend. Connection string comes from `--pg` or `ARTEX_PG
 
 ## Tool registration
 
-Tools are defined in `tools/` grouped by category: `asset_tools.go`, `exploration_tools.go`, `finding_tools.go`, `credential_tools.go`, `scope_tools.go`, `engagement_tools.go`, `report_tools.go`, `traffic_tools.go`, `evidence_tools.go`, `enrich_tools.go`, `ingest_tools.go`, `activity_tools.go`, `intent_tools.go`, `changes_tools.go`, `target_change_tools.go`, `export_tools.go`.
+Tools are defined in `tools/`, grouped by file: `asset_tools.go`, `exploration_tools.go`, `finding_tools.go`, `credential_tools.go`, `scope_tools.go`, `engagement_tools.go`, `report_tools.go`, `traffic_tools.go`, `evidence_tools.go`, `enrich_tools.go`, `ingest_tools.go`, `activity_tools.go`, `intent_tools.go`, `changes_tools.go`, `target_change_tools.go`, `lease_tools.go`, `wrapup_tools.go`, `export_tools.go`.
 
-Each category has a `Register*Tools` function called from `tools/register.go` (`RegisterAll`). Traffic tools are the exception: they depend on `*traffic.Traffic` and are registered separately in `cmd/artex-cc/main.go` when `--proxy` is set. Evidence tools also register separately (they need the evidence store).
+Each group has a `Register*Tools` function, and a new tool goes in its group's function. Most groups are called from `tools/register.go` (`RegisterAll`). Traffic tools are the exception: they depend on `*traffic.Traffic` and are registered separately in `cmd/artex-cc/main.go` when `--proxy` is set. Evidence tools also register separately (they need the evidence store). Both are registered again in `mcpserver/switch.go` when `switch_engagement` rebuilds the registry, and in `Catalog()` in `mcpserver/catalog.go`.
 
-A `Tool` has `Name`, `Description`, `Schema`, and `Run`. Schemas use the helpers in `tools/helpers.go` (`obj`, `str`, `enm`, etc.). Set `ReadOnly: true` on tools that don't modify state.
+A `Tool` has `Name`, `Description`, `Category`, `Schema`, and `Run`. Set `Category` to one of `tools.Categories` (`tools/tool.go`); `mcpserver/catalog_test.go` fails on an unknown one. Schemas use the helpers in `tools/helpers.go` (`obj`, `str`, `enm`, etc.). Set `ReadOnly: true` on tools that don't modify state.
+
+Adding or removing a tool breaks `TestCatalogCount` in `mcpserver/catalog_test.go` (and the proxy-only count there, for traffic tools): update the counts, then run `cd site && npm run gen-tools` to regenerate the tool count in `README.md`, `CLAUDE.md` and the architecture diagrams, which CI checks. Don't edit those generated counts by hand.
 
 ## Code style
 

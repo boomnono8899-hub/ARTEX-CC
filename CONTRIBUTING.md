@@ -37,32 +37,44 @@ Store tests are skipped when `ARTEX_TEST_PG` is not set, so `go test ./...` is s
 ## Code style
 
 - Go code must be formatted with `gofmt -s`. CI runs `make fmt-check`; run `make fmt` to fix.
-- `go vet ./...` and `make golangci-lint` (configured in `.golangci.yml`) must pass. CI runs golangci-lint v1.64.8.
+- `go vet ./...` and `make golangci-lint` (configured in `.golangci.yml`) must pass. CI runs golangci-lint v2.15.0.
 - `make lint` type-checks the web UI.
 
 ## Adding a tool
 
-Tools live in `tools/` and are grouped by category: `asset_tools.go`,
+Tools live in `tools/` and are grouped by file: `asset_tools.go`,
 `exploration_tools.go`, `finding_tools.go`, `credential_tools.go`,
 `scope_tools.go`, `engagement_tools.go`, `report_tools.go`,
 `traffic_tools.go`, `evidence_tools.go`, `enrich_tools.go`, `ingest_tools.go`,
 `activity_tools.go`, `intent_tools.go`, `changes_tools.go`,
-`target_change_tools.go`, `export_tools.go`.
+`target_change_tools.go`, `lease_tools.go`, `wrapup_tools.go`,
+`export_tools.go`.
 
 1. Write a `makeYourTool(store Store, ...) Tool` function in the appropriate
-   file, following the pattern of the existing tools.
-2. Register it in the corresponding `Register*Tools` function.
+   file, following the pattern of the existing tools. Set its `Category` to
+   one of `tools.Categories` in `tools/tool.go`; `mcpserver/catalog_test.go`
+   fails on an unknown one.
+2. Register it in its group's `Register*Tools` function.
 3. If it needs a new store method, add it to the `Store` interface in
    `tools/deps.go` and implement it in `store/`.
+4. Update the tool count in `TestCatalogCount` (`mcpserver/catalog_test.go`),
+   and the proxy-only count there for a traffic tool.
+5. Run `cd site && npm run gen-tools` to regenerate the tool count in
+   `README.md`, `CLAUDE.md` and the architecture diagrams. CI fails if they
+   are out of date; don't edit them by hand.
 
 Most tool groups are registered in `RegisterAll` via their `Register*Tools`
 function. Traffic tools are the exception: they also depend on a
 `*traffic.Traffic` instance and are registered separately in `cmd/artex-cc/`
 when the `--proxy` flag is set. Evidence tools are registered there too, since
-they need the evidence store.
+they need the evidence store. Both are registered again in
+`mcpserver/switch.go` when `switch_engagement` rebuilds the registry, and in
+`Catalog()` in `mcpserver/catalog.go`. Those files change only when you add a
+whole new group.
 
-The `Tool` struct has `Name`, `Description`, `Schema`, and `Run`. The schema
-uses the helper functions in `tools/helpers.go` (`obj`, `str`, `enm`, etc.).
+The `Tool` struct has `Name`, `Description`, `Category`, `Schema`, and `Run`.
+The schema uses the helper functions in `tools/helpers.go` (`obj`, `str`,
+`enm`, etc.).
 `ReadOnly: true` marks tools that don't modify state.
 
 ## Submitting changes
