@@ -53,6 +53,9 @@ function WorkingIndicator({ events }: { events: ChatEvent[] }) {
 
 function SubagentGroup({ parent, done, children }: { parent: ChatEvent; done: boolean; children: ReactNode[] }) {
   const [open, setOpen] = useState(!done)
+  useEffect(() => {
+    if (done) setOpen(false)
+  }, [done])
   const type = typeof parent.input?.subagent_type === 'string' ? parent.input.subagent_type : 'subagent'
   const description = typeof parent.input?.description === 'string' ? parent.input.description : ''
   return (

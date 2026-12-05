@@ -47,6 +47,14 @@ describe('Transcript subagent activity', () => {
     expect(within(group).getByText('Running nmap.')).toBeInTheDocument()
   })
 
+  it('collapses a running subagent once it returns', () => {
+    const done = ev({ kind: 'tool_result', tool_id: 'toolu_lead', text: 'Port 80 open' })
+    const { rerender } = render(<Transcript events={[lead, subText, subTool, subResult]} />)
+    expect(within(screen.getByTestId('subagent-group')).getByText('Running nmap.')).toBeInTheDocument()
+    rerender(<Transcript events={[lead, subText, subTool, subResult, done, after]} />)
+    expect(within(screen.getByTestId('subagent-group')).queryByText('Running nmap.')).toBeNull()
+  })
+
   it('labels subagent events whose parent call is not loaded', () => {
     render(<Transcript events={[ev({ kind: 'text', text: 'Orphan step.', parent_tool_use_id: 'toolu_gone' })]} />)
     expect(screen.queryByTestId('subagent-group')).toBeNull()

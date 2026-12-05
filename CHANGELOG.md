@@ -25,6 +25,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - Intercept rules take a new scope, `signal`: a comma-separated list of risk signal names, such as `deserialization,pip-index`, that matches a shell command tripping any of them, so a rule can ask for or deny one kind of risk without catching every command at that level. Approvals now carry the signal names next to the reasons.
 
+### Fixed
+- A subagent's group in the web UI chat transcript now collapses when the subagent returns. It stayed open if it was open while the subagent ran, and only a group already finished when the transcript loaded started collapsed.
+
 ## [0.13.0] - 2026-12-03
 
 ### Security
