@@ -88,7 +88,7 @@ fetch logs
 | fields timestamp, security_rule.name, artex.alert.severity, artex.identity, server.address, content
 ```
 
-- Rates, for example requests per attribution tag. `artex.identity` on target traffic is the claimed label of an [attribution tag](/docs/configuration/#attribution-tags), and every command a chat agent runs carries the same `artex/exec` label, so this separates ARTEX's own clients and sessions you tagged yourself, not individual chat agents:
+- Rates, for example requests per attribution tag. `artex.identity` on target traffic is the claimed label of an [attribution tag](/docs/configuration/#attribution-tags), and each web UI chat conversation's traffic carries its own `chat/<conversation id>` label (`capture_command_output` is `artex/exec`), so this separates chat conversations, ARTEX's other clients and sessions you tagged yourself:
 
 ```
 fetch logs

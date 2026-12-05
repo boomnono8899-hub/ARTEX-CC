@@ -87,7 +87,7 @@ Correlation rules are scheduled CQL queries, so latency equals the schedule. ART
 | groupBy([security_rule.name, Vendor.artex.identity])
 ```
 
-Map rule ids to ATT&CK where useful, for example `audit.tamper` to T1070 (Indicator Removal). `Vendor.artex.identity` on an `audit.tamper` alert is the caller's verified identity; on target traffic it is the claimed label of an [attribution tag](/docs/configuration/#attribution-tags), and every command a chat agent runs carries the same `artex/exec` label. The value of sending ARTEX here rather than to a plain log store is joining it with Falcon sensor data from the host that runs the agents; keep the host name consistent between the two.
+Map rule ids to ATT&CK where useful, for example `audit.tamper` to T1070 (Indicator Removal). `Vendor.artex.identity` on an `audit.tamper` alert is the caller's verified identity; on target traffic it is the claimed label of an [attribution tag](/docs/configuration/#attribution-tags), such as `chat/<conversation id>` for a web UI chat conversation's traffic or `artex/exec` for `capture_command_output`. The value of sending ARTEX here rather than to a plain log store is joining it with Falcon sensor data from the host that runs the agents; keep the host name consistent between the two.
 
 CrowdStrike also offers its own controls for AI coding agents that hook Claude Code directly. They see prompts and tool activity but not engagement scope, intents or the proxy's view of what left the box, so the two are complementary. ARTEX's web UI runner uses its own settings file and does not replace hooks you configure.
 
