@@ -7,6 +7,7 @@ import { Aside, LinkButton } from '@astrojs/starlight/components';
 import { Image } from 'astro:assets';
 import dashboard from '../../../../../docs/screenshots/dashboard.png';
 import graph from '../../../../../docs/screenshots/graph.png';
+import findings from '../../../../../docs/screenshots/findings.png';
 import findingDetail from '../../../../../docs/screenshots/finding-detail.png';
 import traffic from '../../../../../docs/screenshots/traffic.png';
 import coverage from '../../../../../docs/screenshots/coverage.png';
@@ -77,11 +78,15 @@ location / {
 
 <div class="screenshot-grid">
   <figure>
-    <Image src={graph} alt="Exploration graph of goals, intents, facts and findings" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
+    <Image src={graph} alt="Exploration graph of goals, intents, facts, findings and hints" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
     <figcaption>Exploration graph</figcaption>
   </figure>
   <figure>
-    <Image src={findingDetail} alt="Finding detail with bound request and response" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
+    <Image src={findings} alt="Findings page with severity counts, a timeline and a table of findings by severity, vulnerability class and status" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
+    <figcaption>Findings</figcaption>
+  </figure>
+  <figure>
+    <Image src={findingDetail} alt="Finding detail with its bound traffic evidence" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
     <figcaption>Findings with bound traffic evidence</figcaption>
   </figure>
   <figure>

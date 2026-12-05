@@ -9,7 +9,7 @@ tags:
   - claude-code
   - mcp
 cover:
-  alt: The ARTEX-CC exploration graph, with goals, intents, facts and findings linked by spawns, yields and proves edges
+  alt: The ARTEX-CC exploration graph, with goals, intents, facts, findings and hints linked by spawns, derived from, yields and proves edges
   image: ../../../../../docs/screenshots/graph.png
 excerpt: Why I built ARTEX-CC, an MCP server that keeps a pentest's state in PostgreSQL so Claude Code stops losing its place between sessions, and what an eight-minute blind run on HTB Forest looked like.
 head:
@@ -124,11 +124,11 @@ If you'd rather click around before installing anything, the [live demo](/demo/)
 
 <div class="screenshot-grid">
   <figure>
-    <Image src={graph} alt="Exploration graph of goals, intents, facts and findings" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
+    <Image src={graph} alt="Exploration graph of goals, intents, facts, findings and hints" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
     <figcaption>Exploration graph</figcaption>
   </figure>
   <figure>
-    <Image src={findingDetail} alt="Finding detail with the captured request and response bound as evidence" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
+    <Image src={findingDetail} alt="Finding detail with its bound traffic evidence" widths={[640, 1280]} sizes="(min-width: 50rem) 24rem, 100vw" />
     <figcaption>A finding with its bound traffic</figcaption>
   </figure>
 </div>

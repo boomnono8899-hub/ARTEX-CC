@@ -24,9 +24,6 @@ async function screenshots(browser, state) {
   // Never wait for networkidle: the SSE stream keeps the network busy.
   const settle = (ms) => page.waitForTimeout(ms)
 
-  await page.goto(BASE + '/login')
-  await settle(800)
-  await page.screenshot({ path: `${shotDir}/login.png` })
   await ctx.addCookies(state.cookies)
 
   for (const name of ['dashboard', 'graph', 'findings', 'coverage', 'assets', 'report']) {
