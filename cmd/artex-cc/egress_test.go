@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -35,7 +37,7 @@ func TestSetupExecEgressRefusesWhatItCannotConfine(t *testing.T) {
 		t.Run(tc.mode+"/"+tc.pin, func(t *testing.T) {
 			t.Setenv("ARTEX_EXEC_EGRESS", tc.mode)
 			t.Setenv("ARTEX_EXEC_EGRESS_PIN", tc.pin)
-			remove, err := setupExecEgress(context.Background(), tc.ec, tc.proxy, "", nil, noScope, nil, nil)
+			remove, err := setupExecEgress(context.Background(), tc.ec, false, tc.proxy, "", nil, noScope, nil, nil)
 			if remove != nil {
 				t.Fatal("expected no firewall")
 			}
@@ -60,12 +62,12 @@ func TestSetupExecEgressWithoutSetpcap(t *testing.T) {
 	t.Cleanup(func() { canLimitExecCaps = orig })
 
 	t.Setenv("ARTEX_EXEC_EGRESS", "off")
-	if remove, err := setupExecEgress(context.Background(), dropped, "127.0.0.1:8788", "", nil, noScope, nil, nil); remove != nil || err != nil {
+	if remove, err := setupExecEgress(context.Background(), dropped, false, "127.0.0.1:8788", "", nil, noScope, nil, nil); remove != nil || err != nil {
 		t.Fatalf("mode off without CAP_SETPCAP: %v", err)
 	}
 	for _, mode := range []string{"proxy", "scope"} {
 		t.Setenv("ARTEX_EXEC_EGRESS", mode)
-		remove, err := setupExecEgress(context.Background(), dropped, "127.0.0.1:8788", "", nil, noScope, nil, nil)
+		remove, err := setupExecEgress(context.Background(), dropped, false, "127.0.0.1:8788", "", nil, noScope, nil, nil)
 		if remove != nil || err == nil || !strings.Contains(err.Error(), "CAP_SETPCAP") {
 			t.Errorf("%s without CAP_SETPCAP: err = %v", mode, err)
 		}
@@ -267,6 +269,127 @@ func TestClosablePorts(t *testing.T) {
 	} {
 		if got := closablePorts(tc.ports, tc.proxy, tc.listen...); !slices.Equal(got, tc.want) {
 			t.Errorf("closablePorts(%v, %q, %q) = %v, want %v", tc.ports, tc.proxy, tc.listen, got, tc.want)
+		}
+	}
+}
+
+func TestSetupExecEgressWarnsWhenShellIsUnconfined(t *testing.T) {
+	noScope := func(context.Context) ([]tools.ScopeRule, error) { return nil, nil }
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	for _, tc := range []struct {
+		mode  string
+		shell bool
+		want  bool
+	}{
+		{"", true, true},
+		{"off", true, true},
+		{"off", false, true},
+		{"bogus", true, false},
+	} {
+		logs.Reset()
+		t.Setenv("ARTEX_EXEC_EGRESS", tc.mode)
+		_, _ = setupExecEgress(context.Background(), tools.ExecConfig{}, tc.shell, "", "", nil, noScope, nil, nil)
+		if got := strings.Contains(logs.String(), "ARTEX_EXEC_EGRESS is off"); got != tc.want {
+			t.Errorf("mode %q, shell %v: warned %v, want %v: %s", tc.mode, tc.shell, got, tc.want, logs.String())
+		}
+		if tc.want && !strings.Contains(logs.String(), "capture_command_output") {
+			t.Errorf("mode %q, shell %v: warning does not name capture_command_output: %s", tc.mode, tc.shell, logs.String())
+		}
+		if tc.want && strings.Contains(logs.String(), "Bash commands") != tc.shell {
+			t.Errorf("mode %q, shell %v: warning misstates the Bash tool: %s", tc.mode, tc.shell, logs.String())
+		}
+	}
+}
+
+func TestEgressOffWarningSaysWhatScopeNeeds(t *testing.T) {
+	noScope := func(context.Context) ([]tools.ScopeRule, error) { return nil, nil }
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	t.Setenv("ARTEX_EXEC_EGRESS", "off")
+	dropped := tools.ExecConfig{Drop: true, UID: 10001, GID: 10001}
+	for _, tc := range []struct {
+		ec    tools.ExecConfig
+		proxy string
+		want  []string
+	}{
+		{tools.ExecConfig{}, "127.0.0.1:8788", []string{"executor uids", "#executor-egress"}},
+		{dropped, "", []string{"--proxy", "#executor-egress"}},
+		{dropped, "127.0.0.1:8788", []string{"CAP_NET_ADMIN", "ip6tables where IPv6 is configured", "docker-compose.yml", "#executor-egress"}},
+	} {
+		logs.Reset()
+		_, _ = setupExecEgress(context.Background(), tc.ec, true, tc.proxy, "", nil, noScope, nil, nil)
+		for _, w := range tc.want {
+			if !strings.Contains(logs.String(), w) {
+				t.Errorf("drop %v, proxy %q: warning lacks %q: %s", tc.ec.Drop, tc.proxy, w, logs.String())
+			}
+		}
+		if strings.Contains(logs.String(), "docker-compose.egress.yml") {
+			t.Errorf("warning names the removed overlay: %s", logs.String())
+		}
+	}
+}
+
+func TestEgressOffWarningMatchesTheSetup(t *testing.T) {
+	noScope := func(context.Context) ([]tools.ScopeRule, error) { return nil, nil }
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	origCaps := canLimitExecCaps
+	canLimitExecCaps = func() bool { return false }
+	t.Cleanup(func() { canLimitExecCaps = origCaps })
+	t.Setenv("ARTEX_EXEC_EGRESS", "off")
+	dropped := tools.ExecConfig{Drop: true, UID: 10001, GID: 10001}
+
+	_, _ = setupExecEgress(context.Background(), dropped, false, "", "", nil, noScope, nil, nil)
+	if strings.Contains(logs.String(), "recording proxy;") || strings.Contains(logs.String(), "around the recording proxy") {
+		t.Errorf("warning mentions getting around a proxy that is off: %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "chat agents") {
+		t.Errorf("warning names chat agents without a chat shell: %s", logs.String())
+	}
+
+	logs.Reset()
+	_, _ = setupExecEgress(context.Background(), dropped, true, "127.0.0.1:8788", "", nil, noScope, nil, nil)
+	if !strings.Contains(logs.String(), "around the recording proxy") {
+		t.Errorf("warning omits the proxy bypass: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "chat agents' Bash commands and capture_command_output's commands keep") {
+		t.Errorf("CAP_SETPCAP warning omits chat agents with a chat shell: %s", logs.String())
+	}
+}
+
+func TestEgressOffWarningReadsAsSentences(t *testing.T) {
+	noScope := func(context.Context) ([]tools.ScopeRule, error) { return nil, nil }
+	var logs bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	origCaps := canLimitExecCaps
+	canLimitExecCaps = func() bool { return false }
+	t.Cleanup(func() { canLimitExecCaps = origCaps })
+	t.Setenv("ARTEX_EXEC_EGRESS", "off")
+	dropped := tools.ExecConfig{Drop: true, UID: 10001, GID: 10001}
+	for _, shell := range []bool{false, true} {
+		logs.Reset()
+		_, _ = setupExecEgress(context.Background(), dropped, shell, "127.0.0.1:8788", "", nil, noScope, nil, nil)
+		out := logs.String()
+		for _, w := range []string{"ARTEX_EXEC_EGRESS is off, so nothing confines what ", ". The scope gate reads only", ". Set ARTEX_EXEC_EGRESS=scope", ". See https://"} {
+			if !strings.Contains(out, w) {
+				t.Errorf("shell %v: warning lacks %q: %s", shell, w, out)
+			}
+		}
+		if strings.Contains(out, "runs commands and ARTEX_EXEC_EGRESS") {
+			t.Errorf("shell %v: warning chains two ands: %s", shell, out)
+		}
+		if !strings.Contains(out, "capture_command_output's commands") {
+			t.Errorf("shell %v: CAP_SETPCAP warning has no plural subject for them: %s", shell, out)
 		}
 	}
 }

@@ -754,6 +754,7 @@ func cmdServe(args []string) {
 	}
 	var restAPI *api.API
 	var runner *api.Runner
+	chatShell := false
 	var mcpToken string
 	var webIdentity *identity.Signer
 	var setupToken string
@@ -783,7 +784,7 @@ func cmdServe(args []string) {
 			os.Exit(1)
 		}
 		apiOpts = append(apiOpts, api.WithApprovalTimeout(approvalTimeout))
-		if err := setupRunnerShell(runner, *listen); err != nil {
+		if chatShell, err = setupRunnerShell(runner, *listen); err != nil {
 			slog.Error("setting up the chat shell failed", "err", err)
 			os.Exit(1)
 		}
@@ -816,7 +817,7 @@ func cmdServe(args []string) {
 		serveListen = ""
 	}
 	dbEndpoints, _ := store.DSNEndpoints(dsn)
-	removeEgress, err := setupExecEgress(ctx, execCfg, proxyListen, serveListen, dbEndpoints, func(ctx context.Context) ([]tools.ScopeRule, error) {
+	removeEgress, err := setupExecEgress(ctx, execCfg, chatShell, proxyListen, serveListen, dbEndpoints, func(ctx context.Context) ([]tools.ScopeRule, error) {
 		return s.ListScopeRules(ctx, engCfg.TaskID)
 	}, auditLog, func() {
 		egressFailed.Store(true)
@@ -1422,29 +1423,30 @@ func listenPorts(addrs ...string) []int {
 }
 
 // setupRunnerShell gives chat conversations the Bash tool per
-// ARTEX_CHAT_SHELL, behind the scope hook on this server's listener.
-func setupRunnerShell(runner *api.Runner, listen string) error {
+// ARTEX_CHAT_SHELL, behind the scope hook on this server's listener, and
+// reports whether they have it.
+func setupRunnerShell(runner *api.Runner, listen string) (bool, error) {
 	cfg, warning, err := api.ResolveShell(os.Getenv, os.Geteuid())
 	if err != nil {
-		return err
+		return false, err
 	}
 	_, port, err := net.SplitHostPort(listen)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := runner.SetHooks("http://127.0.0.1:" + port + "/runner/pretooluse"); err != nil {
-		return err
+		return false, err
 	}
 	if warning != "" {
 		slog.Warn(warning)
 	}
 	if !cfg.Enabled {
 		slog.Info("chat agents have no shell (ARTEX_CHAT_SHELL); they use ARTEX tools only")
-		return nil
+		return false, nil
 	}
 	cfg.NoNewPrivs = cfg.Drop && execEgressOn()
 	slog.Info("chat agents have a Bash tool behind the scope gate", "drop", cfg.Drop, "no_new_privs", cfg.NoNewPrivs, "uids_from", cfg.UID, "gids_from", cfg.GID)
-	return runner.SetShell(cfg)
+	return true, runner.SetShell(cfg)
 }
 
 // execEgressOn reports whether ARTEX_EXEC_EGRESS confines executors, or is
@@ -1506,17 +1508,31 @@ var canLimitExecCaps = tools.CanLimitExecCaps
 // would have refused to start. Any executor process still running is then
 // killed, as it is again before the firewall is removed; when some survive
 // that, the firewall stays installed and what lifts it reports false.
-// Reading the scope runs apart from
-// the checks, so a stalled database or resolver never delays them.
-func setupExecEgress(ctx context.Context, ec tools.ExecConfig, proxyListen, serveListen string, db []string, scope func(context.Context) ([]tools.ScopeRule, error), auditor tools.AuditEmitter, failClosed func()) (func() bool, error) {
+// Reading the scope runs apart from the checks, so a stalled database or
+// resolver never delays them. With the mode off it warns that nothing
+// confines what executor commands connect to.
+func setupExecEgress(ctx context.Context, ec tools.ExecConfig, chatShell bool, proxyListen, serveListen string, db []string, scope func(context.Context) ([]tools.ScopeRule, error), auditor tools.AuditEmitter, failClosed func()) (func() bool, error) {
 	mode, err := api.ResolveEgress(os.Getenv)
 	if err != nil {
 		return nil, err
 	}
 	capsLimited := !ec.Drop || canLimitExecCaps()
 	if mode == api.EgressOff {
+		who := "capture_command_output's commands"
+		if chatShell {
+			who = "chat agents' Bash commands and capture_command_output's commands"
+		}
+		reach := "any host serve can reach, outside scope"
+		if proxyListen != "" {
+			reach += " and around the recording proxy"
+		}
+		fix := "Set ARTEX_EXEC_EGRESS=scope to confine them. It also needs iptables, CAP_NET_ADMIN and CAP_SETPCAP, and ip6tables where IPv6 is configured, which the image and docker-compose.yml provide."
+		if reason := api.EgressUnavailable(ec.Drop, proxyListen != ""); reason != "" {
+			fix = "ARTEX_EXEC_EGRESS=scope cannot confine them here, since " + reason + "."
+		}
+		slog.Warn("ARTEX_EXEC_EGRESS is off, so nothing confines what " + who + " connect to. The scope gate reads only the targets a command names, so a command, or a payload a target supplies, can still connect to " + reach + ". " + fix + " See https://artex-cc.com/docs/web-ui/#executor-egress")
 		if !capsLimited {
-			slog.Warn("serve lacks CAP_SETPCAP: chat agents' commands and capture_command_output keep the server's full capability bounding set, so a setuid or file-capability program can give them any capability serve holds; grant CAP_SETPCAP to limit it")
+			slog.Warn("serve lacks CAP_SETPCAP: " + who + " keep the server's full capability bounding set, so a setuid or file-capability program can give them any capability serve holds; grant CAP_SETPCAP to limit it")
 		}
 		return nil, nil
 	}

@@ -174,7 +174,7 @@ With `serve --proxy`, as in the Docker image, every command also gets the record
 
 #### Executor egress
 
-The proxy variables only ask: a payload that opens its own socket, such as a C2 callback from `socket.create_connection()` or a raw `connect()`, goes straight out and the proxy never sees it. `ARTEX_EXEC_EGRESS` turns that into a block. With `proxy` or `scope`, `serve` installs an iptables chain of its own, `ARTEX-EXEC-` and a random suffix, that every packet from the executor uid range (`ARTEX_EXEC_UID` and the 49999 ids above it, so `capture_command_output` too) goes through. It lets through:
+The proxy variables only ask: a payload that opens its own socket, such as a C2 callback from `socket.create_connection()` or a raw `connect()`, goes straight out and the proxy never sees it. `ARTEX_EXEC_EGRESS` turns that into a block. Unset, it is off, though `docker-compose.yml` sets `scope`; while it is off, `serve` logs a warning at every start, `--stdio` included, since `capture_command_output` and any chat Bash tool then run unconfined. The warning names what `scope` still needs and cannot be silenced while egress stays off. With `proxy` or `scope`, `serve` installs an iptables chain of its own, `ARTEX-EXEC-` and a random suffix, that every packet from the executor uid range (`ARTEX_EXEC_UID` and the 49999 ids above it, so `capture_command_output` too) goes through. It lets through:
 
 - loopback, where the recording proxy and the scope hook listen, and Docker's DNS resolver;
 - the proxy's own address and port when `--proxy` names an address beyond loopback, such as `--proxy 10.0.0.5:8788` (a host name is resolved once at startup);

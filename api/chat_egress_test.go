@@ -33,6 +33,9 @@ func TestEgressUnavailable(t *testing.T) {
 	if r := EgressUnavailable(true, false); !strings.Contains(r, "--proxy") {
 		t.Errorf("no proxy: %q", r)
 	}
+	if r := EgressUnavailable(false, false); !strings.Contains(r, "executor uids") || !strings.Contains(r, "--proxy") {
+		t.Errorf("no drop and no proxy: %q does not name both", r)
+	}
 	if r := EgressUnavailable(true, true); r != "" {
 		t.Errorf("available: %q", r)
 	}
